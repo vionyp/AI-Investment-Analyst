@@ -229,17 +229,48 @@ if run_button or st.session_state.analyzed_ticker:
             use_container_width=True,
         )
 
-        st.subheader("Model Performance (backtested)")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("MAE", f"${forecast_result.mae:.2f}")
-        m2.metric("RMSE", f"${forecast_result.rmse:.2f}")
-        m3.metric("MAPE", f"{forecast_result.mape:.2f}%")
+        st.subheader("Model Performance (out-of-sample)")
+        st.caption(
+            f"One-day-ahead errors on the last {forecast_result.n_test_days} trading days, which the "
+            "model never saw during training, compared with a naive baseline that predicts "
+            "\"tomorrow's price = today's price\". Lower is better."
+        )
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric(
+            "MAE",
+            f"${forecast_result.mae:.2f}",
+            f"{forecast_result.mae - forecast_result.baseline_mae:+.2f} vs baseline",
+            delta_color="inverse",
+        )
+        m2.metric(
+            "RMSE",
+            f"${forecast_result.rmse:.2f}",
+            f"{forecast_result.rmse - forecast_result.baseline_rmse:+.2f} vs baseline",
+            delta_color="inverse",
+        )
+        m3.metric(
+            "MAPE",
+            f"{forecast_result.mape:.2f}%",
+            f"{forecast_result.mape - forecast_result.baseline_mape:+.2f} pts vs baseline",
+            delta_color="inverse",
+        )
+        m4.metric("Direction Accuracy", f"{forecast_result.directional_accuracy:.1f}%")
+        if forecast_result.beats_baseline:
+            st.success("The LSTM beat the naive baseline on held-out data.")
+        else:
+            st.warning(
+                "The LSTM did **not** beat the naive baseline on held-out data, so it shows no "
+                "reliable forecasting skill for this stock. Its forecast is given no weight in the "
+                "Recommendation tab."
+            )
 
         with st.expander("Model Limitations & Explainability"):
             st.markdown(
                 """
-- **Inputs used:** only this stock's own historical closing prices (a univariate model).
-- **Confidence interval:** derived from historical backtest error (RMSE), widening
+- **Inputs used:** only this stock's own historical daily returns (a univariate model).
+- **How it is tested:** the last ~20% of days are held out; the model and its scaler are
+  fitted on earlier data only, then it is retrained on the full history for the live forecast.
+- **Uncertainty band:** a 90% interval from the model's out-of-sample error, widening
   further into the future to reflect compounding uncertainty in recursive forecasting.
 - **What it can't see:** breaking news, earnings reports, macroeconomic shocks,
   analyst actions, or shifts in market sentiment.
@@ -302,6 +333,7 @@ if run_button or st.session_state.analyzed_ticker:
             forecast_last_value=float(forecast_result.forecast_values[-1]),
             trend=trend_result if trend_result else TrendClassifier().fit_predict(history),
             risk=risk_metrics,
+            forecast_beats_baseline=forecast_result.beats_baseline,
         )
         summary_ctx.recommendation = recommendation.action
 

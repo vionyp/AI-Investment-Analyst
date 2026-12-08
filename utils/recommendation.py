@@ -46,11 +46,24 @@ def _score_from_macd(macd_hist_last: float) -> tuple[float, str]:
     return 0.0, "MACD histogram is near zero, suggesting no clear momentum."
 
 
-def _score_from_forecast(current_price: float, forecast_last: float) -> tuple[float, str]:
-    """Expected forecasted return over the horizon, scaled and capped."""
+def _score_from_forecast(
+    current_price: float, forecast_last: float, beats_baseline: bool = True
+) -> tuple[float, str]:
+    """
+    Expected forecasted return over the horizon, scaled and capped.
+
+    If the LSTM did not beat the naive "tomorrow = today" baseline on its
+    held-out test set, it has shown no forecasting skill, so its signal is
+    reported but given zero weight.
+    """
     expected_return_pct = (forecast_last - current_price) / current_price * 100
-    contribution = max(min(expected_return_pct * 4, 25), -25)
     direction = "upside" if expected_return_pct >= 0 else "downside"
+    if not beats_baseline:
+        return 0.0, (
+            f"LSTM forecast implies {abs(expected_return_pct):.2f}% {direction}, but it did not beat a "
+            "naive 'tomorrow = today' baseline on held-out data, so it is given no weight."
+        )
+    contribution = max(min(expected_return_pct * 4, 25), -25)
     return contribution, f"LSTM forecast implies {abs(expected_return_pct):.2f}% {direction} over the forecast horizon."
 
 
@@ -64,10 +77,20 @@ def _score_from_trend(trend: TrendResult) -> tuple[float, str]:
     return 0.0, f"Trend classifier predicts a Sideways regime (confidence {trend.confidence:.0%})."
 
 
-def _score_from_risk(risk: RiskMetrics) -> tuple[float, str]:
-    """High risk dampens conviction in either direction (pulls toward HOLD)."""
-    penalty = -(risk.risk_score / 100) * 15
-    return penalty, f"Risk score is {risk.risk_score}/100, which {'tempers' if penalty < -5 else 'has a mild effect on'} conviction."
+def _risk_dampening(risk: RiskMetrics) -> tuple[float, str]:
+    """
+    High risk dampens conviction in either direction (pulls toward HOLD).
+
+    Returns a multiplier in [0.5, 1.0] applied to the combined signal score,
+    so a risky stock needs stronger evidence for BUY *and* for SELL. A
+    subtracted penalty would instead push every risky stock toward SELL.
+    """
+    factor = 1 - (min(max(risk.risk_score, 0), 100) / 100) * 0.5
+    effect = "tempers" if factor < 0.8 else "has a mild effect on"
+    return factor, (
+        f"Risk score is {risk.risk_score:.0f}/100, which {effect} conviction "
+        f"(signal strength scaled to {factor:.0%})."
+    )
 
 
 def generate_recommendation(
@@ -77,6 +100,7 @@ def generate_recommendation(
     forecast_last_value: float,
     trend: TrendResult,
     risk: RiskMetrics,
+    forecast_beats_baseline: bool = True,
 ) -> Recommendation:
     """
     Combine all signals into a final action recommendation.
@@ -88,6 +112,8 @@ def generate_recommendation(
         forecast_last_value: LSTM-forecasted price at the end of the horizon.
         trend: Output of the TrendClassifier.
         risk: Output of the risk analysis module.
+        forecast_beats_baseline: Whether the LSTM beat the naive baseline
+            out-of-sample; if not, its forecast gets zero weight.
 
     Returns:
         A Recommendation with action, aggregate score, and human-readable reasons.
@@ -98,13 +124,16 @@ def generate_recommendation(
     for scorer, args in [
         (_score_from_rsi, (rsi_last,)),
         (_score_from_macd, (macd_hist_last,)),
-        (_score_from_forecast, (current_price, forecast_last_value)),
+        (_score_from_forecast, (current_price, forecast_last_value, forecast_beats_baseline)),
         (_score_from_trend, (trend,)),
-        (_score_from_risk, (risk,)),
     ]:
         contribution, reason = scorer(*args)
         total_score += contribution
         reasons.append(reason)
+
+    factor, risk_reason = _risk_dampening(risk)
+    total_score *= factor
+    reasons.append(risk_reason)
 
     total_score = round(max(min(total_score, 100), -100), 1)
 
