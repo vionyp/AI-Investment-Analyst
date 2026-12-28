@@ -1,14 +1,19 @@
 """
-Utility package for the AI Investment Analyst application.
+Modul pendukung aplikasi Analis Saham Indonesia.
 
-Modules:
-    data_loader        - Downloads and prepares market data via yfinance.
-    indicators          - Computes technical indicators (RSI, MACD, Bollinger, EMA, ATR).
-    charts              - Builds interactive Plotly visualizations.
-    risk                - Computes risk/return statistics.
-    lstm_forecast       - Trains and runs an LSTM price forecasting model.
-    trend_classifier    - Classifies short-term trend as Bullish / Bearish / Sideways.
-    recommendation      - Combines signals into a Buy / Hold / Sell recommendation.
-    ai_summary          - Generates a natural-language investment summary via an LLM.
-    portfolio           - Portfolio simulation and what-if scenario analysis.
+    data_loader       - Mengambil harga dan profil dari Yahoo Finance.
+    saham_idx         - Daftar saham populer dan normalisasi kode saham BEI.
+    format_id         - Format angka, rupiah, persen, dan tanggal Indonesia.
+    tampilan          - Bagian yang dipakai semua halaman: disclaimer, menu, cache, kunci API.
+    sinyal            - Aturan notifikasi harga.
+    pantauan          - Daftar saham pengunjung dan notifikasinya di situs.
+    indicators        - Indikator teknikal (RSI, MACD, Bollinger Bands, EMA, ATR).
+    charts            - Grafik Plotly.
+    risk              - Statistik risiko dan imbal hasil.
+    lstm_forecast     - Model LSTM untuk prediksi harga.
+    prediksi          - Menjalankan LSTM di proses terpisah supaya hemat memori.
+    trend_classifier  - Memperkirakan arah tren: Turun, Mendatar, atau Naik.
+    recommendation    - Menggabungkan sinyal menjadi BELI, TAHAN, atau JUAL.
+    ai_summary        - Ringkasan dari model AI, atau template kalau AI tidak tersedia.
+    portfolio         - Simulasi investasi dan perbandingan saham.
 """

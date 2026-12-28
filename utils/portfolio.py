@@ -11,9 +11,14 @@ Simple portfolio simulation utilities:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 
 import pandas as pd
+
+from utils.format_id import tanggal
+
+# The first price may be this many days after the chosen date (the Lebaran break is about 11).
+MAX_GAP_DAYS = 14
 
 
 @dataclass
@@ -40,17 +45,23 @@ def _nearest_trading_price(history: pd.DataFrame, target_date: date) -> tuple[pd
         (actual_date_used, close_price)
 
     Raises:
-        ValueError: if the target date is entirely outside the available history.
+        ValueError: if the history doesn't cover the target date. Snapping to a much
+            later date would silently simulate a different investment.
     """
     target_ts = pd.Timestamp(target_date)
     valid_dates = history.index[history.index >= target_ts]
 
     if len(valid_dates) == 0:
         raise ValueError(
-            f"Purchase date {target_date} is after the available historical data range."
+            f"Belum ada data harga pada atau setelah {tanggal(target_date)}. Pilih tanggal yang lebih awal."
         )
 
     actual_date = valid_dates[0]
+    if (actual_date - target_ts).days > MAX_GAP_DAYS:
+        raise ValueError(
+            f"Data harga baru tersedia mulai {tanggal(actual_date)}, jadi pembelian pada "
+            f"{tanggal(target_date)} tidak bisa disimulasikan."
+        )
     return actual_date, float(history.loc[actual_date, "Close"])
 
 
@@ -66,14 +77,14 @@ def simulate_investment(
     Args:
         history: OHLCV DataFrame for the ticker (must cover purchase_date to present).
         ticker: Ticker symbol (for labeling only).
-        investment_amount: Dollar amount invested at purchase.
+        investment_amount: Rupiah amount invested at purchase.
         purchase_date: The date the (simulated) purchase was made.
 
     Returns:
         A PortfolioResult summarizing the outcome.
     """
     if investment_amount <= 0:
-        raise ValueError("Investment amount must be positive.")
+        raise ValueError("Jumlah investasi harus lebih dari nol.")
 
     actual_date, purchase_price = _nearest_trading_price(history, purchase_date)
     current_price = float(history["Close"].iloc[-1])
@@ -106,17 +117,17 @@ def compare_scenarios(results: list[PortfolioResult]) -> pd.DataFrame:
     """
     rows = [
         {
-            "Ticker": r.ticker,
-            "Purchase Date": r.purchase_date,
-            "Invested ($)": r.investment_amount,
-            "Shares": r.shares_purchased,
-            "Purchase Price ($)": r.purchase_price,
-            "Current Price ($)": r.current_price,
-            "Current Value ($)": r.current_value,
-            "Profit/Loss ($)": r.profit_loss,
-            "Return (%)": r.return_pct,
+            "Kode": r.ticker,
+            "Tanggal Beli": r.purchase_date,
+            "Modal (Rp)": r.investment_amount,
+            "Lembar Saham": r.shares_purchased,
+            "Harga Beli (Rp)": r.purchase_price,
+            "Harga Sekarang (Rp)": r.current_price,
+            "Nilai Sekarang (Rp)": r.current_value,
+            "Untung/Rugi (Rp)": r.profit_loss,
+            "Imbal Hasil (%)": r.return_pct,
         }
         for r in results
     ]
-    df = pd.DataFrame(rows).sort_values("Return (%)", ascending=False).reset_index(drop=True)
+    df = pd.DataFrame(rows).sort_values("Imbal Hasil (%)", ascending=False).reset_index(drop=True)
     return df

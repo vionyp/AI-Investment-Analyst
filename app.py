@@ -1,442 +1,510 @@
 """
-app.py
-------
-AI Investment Analyst -- Streamlit entry point.
+Analis Saham Indonesia: titik masuk aplikasi, sekaligus halaman utama (analisis satu saham BEI).
 
-This file is intentionally a thin orchestration layer: it wires together
-the data, indicator, forecasting, classification, risk, recommendation,
-AI-summary, and portfolio modules under `utils/`, and renders them as an
-interactive multi-tab dashboard.
-
-Run with:
+Jalankan dengan:
     streamlit run app.py
 
-IMPORTANT DISCLAIMER (shown in-app as well):
-This application is an educational / portfolio project. It does NOT
-perfectly predict the stock market, and nothing it displays constitutes
-financial advice. All forecasts, trend classifications, risk scores, and
-recommendations are generated from historical data and heuristic models,
-which have well-known limitations. Always do your own research and/or
-consult a licensed financial advisor before making investment decisions.
+Aplikasi ini untuk edukasi. Bukan nasihat investasi.
 """
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 
 import pandas as pd
 import streamlit as st
 
-from utils.data_loader import DataLoader, validate_ticker
-from utils.indicators import compute_all_indicators
+from utils.ai_summary import SummaryContext, SummaryResult, generate_ai_summary
+from utils.akun import baca_kunci, pengguna
 from utils.charts import (
-    candlestick_with_moving_averages,
-    rsi_chart,
-    macd_chart,
-    bollinger_chart,
     atr_chart,
+    bollinger_chart,
+    candlestick_with_moving_averages,
     forecast_chart,
+    macd_chart,
+    percent_bar_chart,
+    rsi_chart,
 )
+from utils.data_loader import CompanyProfile, DataTidakDitemukan, GagalMengambilData
+from utils.format_id import KOSONG, angka, persen, rupiah, tanggal, uang_ringkas
+from utils.indicators import compute_all_indicators
+from utils.portfolio import compare_scenarios, simulate_investment
+from utils.prediksi import PrediksiGagal, latih_dan_prediksi
+from utils.recommendation import SKOR_MAKSIMAL, generate_recommendation
 from utils.risk import analyze_risk
-from utils.lstm_forecast import LSTMForecaster
-from utils.trend_classifier import TrendClassifier
-from utils.recommendation import generate_recommendation
-from utils.ai_summary import SummaryContext, generate_ai_summary
-from utils.portfolio import simulate_investment, compare_scenarios
-
-# --------------------------------------------------------------------------
-# Page configuration
-# --------------------------------------------------------------------------
-st.set_page_config(
-    page_title="AI Investment Analyst",
-    page_icon="📈",
-    layout="wide",
-    initial_sidebar_state="expanded",
+from utils.saham_idx import SAHAM_POPULER, SEKTOR, label_saham, normalisasi_kode, simbol_yahoo
+from utils.tampilan import (
+    PERIODE,
+    PESAN_GANGGUAN,
+    SATU_JAM,
+    ambil_harga,
+    ambil_harga_sejak,
+    ambil_profil,
+    siapkan_halaman,
+    tampilkan_grafik,
 )
+from utils.trend_classifier import TrendClassifier, TrendResult
+
+logger = logging.getLogger(__name__)
+
+MIN_HARI = 30  # di bawah ini, indikator dan risikonya tidak bermakna
 
 
 # --------------------------------------------------------------------------
-# Cached data-loading helpers (Streamlit-level caching lives here, not in
-# utils/, so the utils package stays framework-agnostic and testable)
+# Perhitungan berat. Disimpan di cache supaya tidak diulang setiap ada klik.
 # --------------------------------------------------------------------------
-@st.cache_data(ttl=900, show_spinner=False)
-def load_history(ticker: str, period: str) -> pd.DataFrame:
-    return DataLoader(ticker, period=period).fetch_history()
+@st.cache_data(ttl=6 * SATU_JAM, max_entries=100, show_spinner=False)
+def hitung_prediksi(harga_penutupan: pd.Series):
+    return latih_dan_prediksi(harga_penutupan)
 
 
-@st.cache_data(ttl=900, show_spinner=False)
-def load_profile(ticker: str):
-    return DataLoader(ticker).fetch_profile()
+@st.cache_data(ttl=6 * SATU_JAM, max_entries=100, show_spinner=False)
+def hitung_tren(riwayat: pd.DataFrame) -> TrendResult:
+    return TrendClassifier(horizon=5).fit_predict(riwayat)
 
 
-@st.cache_resource(show_spinner=False)
-def get_trained_forecaster(ticker: str, close_prices: pd.Series, data_version: int):
-    """
-    Cache the trained LSTM per ticker/data-length so re-renders (e.g. from
-    unrelated widget interactions) don't retrain the network every time.
-    `data_version` (row count) invalidates the cache when new data arrives.
-    """
-    forecaster = LSTMForecaster(lookback=60, forecast_horizon=7)
-    forecaster.train(close_prices, epochs=25, verbose=0)
-    return forecaster
+class _RingkasanGagal(Exception):
+    """Membawa hasil template keluar dari cache, supaya kegagalan AI tidak ikut tersimpan."""
+
+    def __init__(self, hasil: SummaryResult) -> None:
+        self.hasil = hasil
 
 
-def format_large_number(value) -> str:
-    """Format market-cap-scale numbers as e.g. $1.23B, $456.7M."""
-    if value is None:
-        return "N/A"
-    for unit, threshold in [("T", 1e12), ("B", 1e9), ("M", 1e6)]:
-        if abs(value) >= threshold:
-            return f"${value / threshold:.2f}{unit}"
-    return f"${value:,.0f}"
+@st.cache_data(ttl=6 * SATU_JAM, max_entries=200, show_spinner=False)
+def _ringkasan_tersimpan(konteks: SummaryContext, _kunci: dict) -> SummaryResult:
+    hasil = generate_ai_summary(konteks, _kunci)
+    if hasil.source == "template":
+        raise _RingkasanGagal(hasil)
+    return hasil
 
 
-# --------------------------------------------------------------------------
-# Sidebar -- stock search & settings
-# --------------------------------------------------------------------------
-st.sidebar.title("📈 AI Investment Analyst")
-st.sidebar.caption("Educational tool. Not financial advice.")
-
-ticker_input = st.sidebar.text_input("Stock Ticker", value="AAPL", help="e.g. AAPL, NVDA, MSFT, GOOGL, TSLA")
-period = st.sidebar.selectbox(
-    "History Period", options=["6mo", "1y", "2y", "5y", "max"], index=2
-)
-run_button = st.sidebar.button("Analyze", type="primary", use_container_width=True)
-
-st.sidebar.divider()
-st.sidebar.markdown(
-    "**Disclaimer:** Forecasts and recommendations are generated from "
-    "historical data using statistical and machine-learning models. "
-    "They are illustrative only and do not guarantee future results."
-)
-
-if "analyzed_ticker" not in st.session_state:
-    st.session_state.analyzed_ticker = None
-
-if run_button or st.session_state.analyzed_ticker:
-    ticker = (ticker_input or "").strip().upper()
-
-    if not validate_ticker(ticker):
-        st.error("Please enter a valid ticker symbol (letters, digits, '.' or '-' only).")
-        st.stop()
-
-    if run_button:
-        st.session_state.analyzed_ticker = ticker
-    ticker = st.session_state.analyzed_ticker
-
-    # ----------------------------------------------------------------
-    # Load data
-    # ----------------------------------------------------------------
+def buat_ringkasan(konteks: SummaryContext) -> SummaryResult:
+    kunci = {"OpenAI": baca_kunci("OPENAI_API_KEY"), "Google Gemini": baca_kunci("GEMINI_API_KEY")}
     try:
-        with st.spinner(f"Downloading market data for {ticker}..."):
-            history = load_history(ticker, period)
-            profile = load_profile(ticker)
-    except ValueError as e:
-        st.error(str(e))
-        st.stop()
+        return _ringkasan_tersimpan(konteks, kunci)
+    except _RingkasanGagal as gagal:
+        return gagal.hasil
 
-    indicators = compute_all_indicators(history)
-    risk_metrics = analyze_risk(history["Close"])
 
-    # ----------------------------------------------------------------
-    # Header + Dashboard
-    # ----------------------------------------------------------------
-    st.title(f"{profile.long_name} ({profile.ticker})")
-    st.caption(f"{profile.sector} · {profile.industry}")
+def pesan_gagal(kode: str, error: Exception) -> str:
+    # Saham populer pasti ada, jadi data kosong berarti gangguan, bukan salah ketik.
+    if isinstance(error, DataTidakDitemukan) and kode not in SAHAM_POPULER:
+        return (
+            f"Data saham **{kode}** tidak ditemukan. Periksa lagi kodenya. "
+            "Bisa juga saham ini baru tercatat atau sudah tidak diperdagangkan di BEI."
+        )
+    return PESAN_GANGGUAN
 
-    latest_close = float(history["Close"].iloc[-1])
-    display_price = profile.current_price or latest_close
 
-    cols = st.columns(6)
-    cols[0].metric("Current Price", f"${display_price:,.2f}")
-    cols[1].metric("Market Cap", format_large_number(profile.market_cap))
-    cols[2].metric("P/E Ratio", f"{profile.pe_ratio:.2f}" if profile.pe_ratio else "N/A")
-    cols[3].metric(
-        "Dividend Yield",
-        f"{profile.dividend_yield * 100:.2f}%" if profile.dividend_yield else "N/A",
+# --------------------------------------------------------------------------
+# Menu samping
+# --------------------------------------------------------------------------
+siapkan_halaman("Analis Saham Indonesia", "📈")
+
+with st.sidebar.form("pilih_saham"):
+    pilihan = st.selectbox(
+        "Kode saham",
+        options=list(SAHAM_POPULER),
+        format_func=label_saham,
+        accept_new_options=True,
+        placeholder="Pilih atau ketik kode",
+        help="Pilih dari daftar, atau ketik kode saham BEI lain lalu tekan Enter. Contoh: BBCA.",
     )
-    cols[4].metric("52W High", f"${profile.fifty_two_week_high:,.2f}" if profile.fifty_two_week_high else "N/A")
-    cols[5].metric("52W Low", f"${profile.fifty_two_week_low:,.2f}" if profile.fifty_two_week_low else "N/A")
+    periode = st.selectbox("Rentang data", options=list(PERIODE), index=2, format_func=PERIODE.get)
+    if st.form_submit_button("Analisis", type="primary", width="stretch"):
+        st.session_state.analisis = (pilihan, periode)
 
-    with st.expander("Company Overview"):
-        st.write(profile.summary)
-
-    st.divider()
-
-    # ----------------------------------------------------------------
-    # Tabs
-    # ----------------------------------------------------------------
-    (
-        tab_chart,
-        tab_indicators,
-        tab_forecast,
-        tab_trend,
-        tab_risk,
-        tab_ai,
-        tab_recommendation,
-        tab_portfolio,
-    ) = st.tabs(
-        [
-            "Candlestick Chart",
-            "Technical Indicators",
-            "Price Forecast",
-            "Trend Classification",
-            "Risk Analysis",
-            "AI Summary",
-            "Recommendation",
-            "Portfolio Simulator",
-        ]
-    )
-
-    # ---- Candlestick ----
-    with tab_chart:
-        st.plotly_chart(
-            candlestick_with_moving_averages(indicators["moving_averages"], ticker),
-            use_container_width=True,
-        )
-
-    # ---- Technical Indicators ----
-    with tab_indicators:
-        col1, col2 = st.columns(2)
-        with col1:
-            st.plotly_chart(rsi_chart(indicators["rsi"]), use_container_width=True)
-            st.plotly_chart(bollinger_chart(history["Close"], indicators["bollinger"]), use_container_width=True)
-        with col2:
-            st.plotly_chart(macd_chart(indicators["macd"]), use_container_width=True)
-            st.plotly_chart(atr_chart(indicators["atr"]), use_container_width=True)
-
-    # ---- LSTM Forecast ----
-    with tab_forecast:
-        st.info(
-            "This forecast is generated by an LSTM neural network trained on this stock's "
-            "own price history. It reflects statistical patterns only and cannot account for "
-            "news, earnings surprises, or broader market shocks. Treat it as one input, not a guarantee."
-        )
-        with st.spinner("Training LSTM model (first run per session may take a moment)..."):
-            forecaster = get_trained_forecaster(ticker, history["Close"], len(history))
-            forecast_result = forecaster.forecast(history["Close"])
-
-        recent_history = history["Close"].iloc[-90:]
-        st.plotly_chart(
-            forecast_chart(
-                recent_history,
-                forecast_result.forecast_dates,
-                forecast_result.forecast_values,
-                forecast_result.lower_band,
-                forecast_result.upper_band,
-                ticker=ticker,
-            ),
-            use_container_width=True,
-        )
-
-        st.subheader("Model Performance (out-of-sample)")
-        st.caption(
-            f"One-day-ahead errors on the last {forecast_result.n_test_days} trading days, which the "
-            "model never saw during training, compared with a naive baseline that predicts "
-            "\"tomorrow's price = today's price\". Lower is better."
-        )
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric(
-            "MAE",
-            f"${forecast_result.mae:.2f}",
-            f"{forecast_result.mae - forecast_result.baseline_mae:+.2f} vs baseline",
-            delta_color="inverse",
-        )
-        m2.metric(
-            "RMSE",
-            f"${forecast_result.rmse:.2f}",
-            f"{forecast_result.rmse - forecast_result.baseline_rmse:+.2f} vs baseline",
-            delta_color="inverse",
-        )
-        m3.metric(
-            "MAPE",
-            f"{forecast_result.mape:.2f}%",
-            f"{forecast_result.mape - forecast_result.baseline_mape:+.2f} pts vs baseline",
-            delta_color="inverse",
-        )
-        m4.metric("Direction Accuracy", f"{forecast_result.directional_accuracy:.1f}%")
-        if forecast_result.beats_baseline:
-            st.success("The LSTM beat the naive baseline on held-out data.")
-        else:
-            st.warning(
-                "The LSTM did **not** beat the naive baseline on held-out data, so it shows no "
-                "reliable forecasting skill for this stock. Its forecast is given no weight in the "
-                "Recommendation tab."
-            )
-
-        with st.expander("Model Limitations & Explainability"):
-            st.markdown(
-                """
-- **Inputs used:** only this stock's own historical daily returns (a univariate model).
-- **How it is tested:** the last ~20% of days are held out; the model and its scaler are
-  fitted on earlier data only, then it is retrained on the full history for the live forecast.
-- **Uncertainty band:** a 90% interval from the model's out-of-sample error, widening
-  further into the future to reflect compounding uncertainty in recursive forecasting.
-- **What it can't see:** breaking news, earnings reports, macroeconomic shocks,
-  analyst actions, or shifts in market sentiment.
-- **Best used for:** gauging short-term momentum alongside other indicators --
-  not as a standalone trading signal.
-                """
-            )
-
-    # ---- Trend Classification ----
-    with tab_trend:
-        with st.spinner("Training trend classifier..."):
-            try:
-                trend_result = TrendClassifier(horizon=5).fit_predict(history)
-            except ValueError as e:
-                st.warning(str(e))
-                trend_result = None
-
-        if trend_result:
-            st.metric("Predicted 5-Day Trend", trend_result.predicted_trend, f"{trend_result.confidence:.0%} confidence")
-            prob_df = pd.DataFrame(
-                {"Trend": list(trend_result.class_probabilities.keys()), "Probability": list(trend_result.class_probabilities.values())}
-            )
-            st.bar_chart(prob_df.set_index("Trend"))
-            st.caption(f"Held-out validation accuracy: {trend_result.train_accuracy:.1%}")
-
-    # ---- Risk Analysis ----
-    with tab_risk:
-        r1, r2, r3, r4, r5 = st.columns(5)
-        r1.metric("Annual Return", f"{risk_metrics.annual_return_pct:.2f}%")
-        r2.metric("Annual Volatility", f"{risk_metrics.annual_volatility_pct:.2f}%")
-        r3.metric("Sharpe Ratio", f"{risk_metrics.sharpe_ratio:.2f}")
-        r4.metric("Max Drawdown", f"{risk_metrics.max_drawdown_pct:.2f}%")
-        r5.metric("Risk Score", f"{risk_metrics.risk_score:.0f}/100")
-        st.progress(min(risk_metrics.risk_score / 100, 1.0))
-
-    # ---- AI Summary ----
-    with tab_ai:
-        macd_last = indicators["macd"]["Histogram"].iloc[-1]
-        forecast_change_pct = (
-            (forecast_result.forecast_values[-1] - latest_close) / latest_close * 100
-        )
-        summary_ctx = SummaryContext(
-            ticker=ticker,
-            current_price=display_price,
-            rsi=float(indicators["rsi"].iloc[-1]),
-            macd_signal="bullish" if macd_last > 0 else "bearish",
-            ma20=float(indicators["moving_averages"]["MA20"].iloc[-1]),
-            ma50=float(indicators["moving_averages"]["MA50"].iloc[-1]),
-            forecast_change_pct=float(forecast_change_pct),
-            trend=trend_result.predicted_trend if trend_result else "Sideways",
-            risk_score=risk_metrics.risk_score,
-            volatility_pct=risk_metrics.annual_volatility_pct,
-            recommendation="",  # filled in after recommendation is computed below
-        )
-        # Compute recommendation first so the AI summary can reference it.
-        recommendation = generate_recommendation(
-            current_price=latest_close,
-            rsi_last=float(indicators["rsi"].iloc[-1]),
-            macd_hist_last=float(macd_last),
-            forecast_last_value=float(forecast_result.forecast_values[-1]),
-            trend=trend_result if trend_result else TrendClassifier().fit_predict(history),
-            risk=risk_metrics,
-            forecast_beats_baseline=forecast_result.beats_baseline,
-        )
-        summary_ctx.recommendation = recommendation.action
-
-        with st.spinner("Generating AI investment summary..."):
-            summary_text = generate_ai_summary(summary_ctx)
-        st.markdown(f"> {summary_text}")
-        st.caption(
-            "Generated using OpenAI/Gemini if an API key is configured, otherwise a "
-            "deterministic local template. Not financial advice."
-        )
-
-    # ---- Recommendation ----
-    with tab_recommendation:
-        action_colors = {"BUY": "green", "HOLD": "orange", "SELL": "red"}
-        st.markdown(
-            f"## :{action_colors[recommendation.action]}[{recommendation.action}]"
-            f"  (composite score: {recommendation.score:+.1f} / 100)"
-        )
-        st.write("**Why:**")
-        for reason in recommendation.reasons:
-            st.markdown(f"- {reason}")
-        st.caption(
-            "This recommendation combines technical, forecast, trend, and risk signals "
-            "using a transparent rule-based formula. It is not financial advice."
-        )
-
-    # ---- Portfolio Simulator ----
-    with tab_portfolio:
-        st.subheader("Simulate a Past Investment")
-        col1, col2 = st.columns(2)
-        with col1:
-            invest_amount = st.number_input("Investment Amount ($)", min_value=1.0, value=1000.0, step=100.0)
-        with col2:
-            default_purchase_date = max(history.index[0].date(), date.today() - timedelta(days=365))
-            purchase_date = st.date_input(
-                "Purchase Date",
-                value=default_purchase_date,
-                min_value=history.index[0].date(),
-                max_value=date.today(),
-            )
-
-        if st.button("Simulate Investment"):
-            try:
-                result = simulate_investment(history, ticker, invest_amount, purchase_date)
-                p1, p2, p3 = st.columns(3)
-                p1.metric("Current Value", f"${result.current_value:,.2f}")
-                p2.metric("Profit / Loss", f"${result.profit_loss:,.2f}", f"{result.return_pct:+.2f}%")
-                p3.metric("Shares Purchased", f"{result.shares_purchased:.4f}")
-            except ValueError as e:
-                st.error(str(e))
-
-        st.divider()
-        st.subheader("What-If: Compare Multiple Stocks")
-        compare_tickers_input = st.text_input(
-            "Comma-separated tickers to compare", value="AAPL, MSFT, GOOGL"
-        )
-        compare_amount = st.number_input(
-            "Investment Amount for Comparison ($)", min_value=1.0, value=1000.0, step=100.0, key="compare_amount"
-        )
-        compare_date = st.date_input(
-            "Purchase Date for Comparison",
-            value=default_purchase_date,
-            min_value=date(2000, 1, 1),
-            max_value=date.today(),
-            key="compare_date",
-        )
-
-        if st.button("Compare Scenarios"):
-            tickers = [t.strip().upper() for t in compare_tickers_input.split(",") if t.strip()]
-            results = []
-            errors = []
-            for t in tickers:
-                if not validate_ticker(t):
-                    errors.append(f"'{t}' is not a valid ticker symbol.")
-                    continue
-                try:
-                    t_history = load_history(t, period)
-                    results.append(simulate_investment(t_history, t, compare_amount, compare_date))
-                except ValueError as e:
-                    errors.append(f"{t}: {e}")
-
-            for err in errors:
-                st.warning(err)
-
-            if results:
-                comparison_df = compare_scenarios(results)
-                st.dataframe(comparison_df, use_container_width=True)
-                st.bar_chart(comparison_df.set_index("Ticker")["Return (%)"])
-
-else:
-    st.title("📈 AI Investment Analyst")
+if "analisis" not in st.session_state:
+    st.title("📈 Analis Saham Indonesia")
     st.markdown(
         """
-Welcome! This tool helps you explore a stock's technicals, fundamentals,
-short-term forecast, risk profile, and a rule-based Buy/Hold/Sell view --
-all in one dashboard.
+Lihat grafik, indikator teknikal, prediksi jangka pendek, dan risiko saham
+Bursa Efek Indonesia di satu tempat.
 
-**Enter a ticker in the sidebar (e.g. AAPL, NVDA, MSFT, GOOGL, TSLA) and click Analyze.**
-
-> **Disclaimer:** This application does not and cannot perfectly predict the
-> stock market. All forecasts, classifications, and recommendations are
-> derived from historical data using statistical and machine-learning
-> techniques, and should be treated as educational and illustrative --
-> never as guaranteed outcomes or professional financial advice.
+**Cara pakai:** pilih atau ketik kode saham di menu samping (misalnya BBCA, TLKM, atau ASII),
+lalu klik **Analisis**. Di HP, buka menu samping lewat tombol **»** di kiri atas.
         """
+    )
+    if pengguna():  # setelah login, Streamlit selalu kembali ke halaman ini
+        st.page_link("pages/saham_saya.py", label="Lanjut ke Saham Saya untuk mengatur notifikasi", icon="🔔")
+    st.stop()
+
+teks_kode, periode = st.session_state.analisis
+try:
+    kode = normalisasi_kode(teks_kode)
+except ValueError as error:
+    st.error(str(error))
+    st.stop()
+
+# --------------------------------------------------------------------------
+# Ambil data
+# --------------------------------------------------------------------------
+simbol = simbol_yahoo(kode)
+profil = CompanyProfile(*[None] * 9)
+riwayat = gagal = None
+with st.spinner(f"Mengambil data {kode}..."):
+    try:
+        riwayat = ambil_harga(simbol, periode)
+        profil = ambil_profil(simbol)
+    except DataTidakDitemukan as error:
+        gagal = error
+    except GagalMengambilData as error:
+        # Kalau hanya profilnya yang gagal, halaman tetap jalan tanpa profil.
+        gagal = error if riwayat is None else None
+
+# st.stop() di dalam spinner membuat spinnernya berputar terus, jadi dicek di luar.
+if gagal:
+    st.error(pesan_gagal(kode, gagal))
+    st.stop()
+
+if len(riwayat) < MIN_HARI:
+    st.warning(
+        f"Data harga **{kode}** baru {len(riwayat)} hari bursa, belum cukup untuk dianalisis "
+        f"(minimal {MIN_HARI}). Coba rentang data yang lebih panjang, atau pilih saham lain."
+    )
+    st.stop()
+
+penutupan = riwayat["Close"]
+harga_terakhir = float(penutupan.iloc[-1])
+harga_tampil = profil.current_price or harga_terakhir
+indikator = compute_all_indicators(riwayat)
+risiko = analyze_risk(penutupan)
+
+# --------------------------------------------------------------------------
+# Ringkasan atas
+# --------------------------------------------------------------------------
+st.title(f"{profil.long_name or SAHAM_POPULER.get(kode, kode)} ({kode})")
+st.caption(
+    f"Sektor: {SEKTOR.get(profil.sector, KOSONG)} · Data sampai {tanggal(riwayat.index[-1])} · "
+    "Sumber: Yahoo Finance, bisa terlambat"
+)
+
+for kolom, (label, nilai) in zip(
+    st.columns(3) + st.columns(3),  # dua baris, supaya angkanya tidak terpotong
+    [
+        ("Harga", rupiah(harga_tampil)),
+        ("Kapitalisasi Pasar", uang_ringkas(profil.market_cap)),
+        ("Rasio P/E", angka(profil.pe_ratio)),
+        ("Imbal Dividen", persen(profil.dividend_yield)),
+        ("Tertinggi 52 Minggu", rupiah(profil.fifty_two_week_high)),
+        ("Terendah 52 Minggu", rupiah(profil.fifty_two_week_low)),
+    ],
+):
+    kolom.metric(label, nilai)
+
+if profil.summary:
+    with st.expander("Profil perusahaan (teks asli Yahoo Finance, berbahasa Inggris)"):
+        st.write(profil.summary)
+
+
+# --------------------------------------------------------------------------
+# Sinyal gabungan, dipakai tab Prediksi, Ringkasan AI, dan Rekomendasi
+# --------------------------------------------------------------------------
+def ambil_prediksi():
+    """Hasil LSTM, atau None (dengan pesan di layar) kalau tidak bisa dihitung."""
+    with st.spinner("Melatih model prediksi. Untuk saham yang baru dibuka, ini bisa memakan waktu sekitar semenit..."):
+        try:
+            return hitung_prediksi(penutupan)
+        except ValueError:
+            st.warning(f"Prediksi LSTM belum bisa dibuat. {PESAN_DATA_KURANG}")
+        except PrediksiGagal as error:
+            logger.warning("Prediksi LSTM gagal: %s", error)
+            st.warning("Model prediksi sedang tidak bisa dijalankan. Coba lagi beberapa menit lagi.")
+    return None
+
+
+def ambil_tren() -> TrendResult | None:
+    with st.spinner("Melatih model tren..."):
+        try:
+            return hitung_tren(riwayat)
+        except ValueError:
+            return None
+
+
+def buat_rekomendasi(prediksi, tren: TrendResult):
+    return generate_recommendation(
+        current_price=harga_terakhir,
+        rsi_last=float(indikator["rsi"].iloc[-1]),
+        macd_hist_last=float(indikator["macd"]["Histogram"].iloc[-1]),
+        forecast_last_value=float(prediksi.forecast_values[-1]) if prediksi else None,
+        trend=tren,
+        risk=risiko,
+        forecast_beats_baseline=bool(prediksi and prediksi.beats_baseline),
+    )
+
+
+PESAN_DATA_KURANG = (
+    "Data harga pada rentang ini belum cukup untuk melatih model. "
+    "Pilih **Rentang data** yang lebih panjang di menu samping, misalnya 2 tahun."
+)
+
+# on_change="rerun" membuat tab.open bisa dipakai, jadi model hanya dilatih saat tabnya dibuka.
+tab_grafik, tab_indikator, tab_prediksi, tab_tren, tab_risiko, tab_ai, tab_rekomendasi, tab_simulasi = st.tabs(
+    [
+        "Grafik Harga",
+        "Indikator Teknikal",
+        "Prediksi Harga",
+        "Arah Tren",
+        "Analisis Risiko",
+        "Ringkasan AI",
+        "Rekomendasi",
+        "Simulasi Investasi",
+    ],
+    on_change="rerun",
+    key="tab_saham",
+)
+
+if tab_grafik.open:
+    with tab_grafik:
+        tampilkan_grafik(candlestick_with_moving_averages(indikator["moving_averages"], kode))
+        st.caption(
+            "Harga masa lalu sudah disesuaikan dengan dividen dan stock split, jadi bisa sedikit berbeda "
+            "dari harga di aplikasi sekuritas."
+        )
+
+if tab_indikator.open:
+    with tab_indikator:
+        kiri, kanan = st.columns(2)
+        with kiri:
+            tampilkan_grafik(rsi_chart(indikator["rsi"]))
+            tampilkan_grafik(bollinger_chart(penutupan, indikator["bollinger"]))
+        with kanan:
+            tampilkan_grafik(macd_chart(indikator["macd"]))
+            tampilkan_grafik(atr_chart(indikator["atr"]))
+
+if tab_prediksi.open:
+    with tab_prediksi:
+        st.info(
+            "Prediksi ini dibuat model LSTM yang dilatih hanya dari riwayat harga saham ini. Model tidak tahu "
+            "berita, laporan keuangan, atau gejolak pasar."
+        )
+        prediksi = ambil_prediksi()
+        if prediksi:
+            tampilkan_grafik(forecast_chart(penutupan.iloc[-90:], prediksi, kode))
+            st.caption("Libur bursa tidak diperhitungkan, jadi tanggal prediksi bisa bergeser.")
+
+            st.subheader("Seberapa akurat modelnya?")
+            st.caption(
+                f"Kesalahan prediksi satu hari ke depan pada {prediksi.n_test_days} hari bursa terakhir yang tidak "
+                "dipakai saat melatih, dibandingkan dengan tebakan sederhana “harga besok = harga hari ini”. "
+                "Makin kecil makin baik."
+            )
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric(
+                "MAE (rata-rata meleset)",
+                rupiah(prediksi.mae, 2),
+                f"{rupiah(prediksi.mae - prediksi.baseline_mae, 2, tanda=True)} vs tebakan",
+                delta_color="inverse",
+            )
+            k2.metric(
+                "RMSE",
+                rupiah(prediksi.rmse, 2),
+                f"{rupiah(prediksi.rmse - prediksi.baseline_rmse, 2, tanda=True)} vs tebakan",
+                delta_color="inverse",
+            )
+            k3.metric(
+                "MAPE (meleset dalam persen)",
+                persen(prediksi.mape),
+                f"{angka(prediksi.mape - prediksi.baseline_mape, 2, tanda=True)} poin vs tebakan",
+                delta_color="inverse",
+            )
+            k4.metric("Arah naik/turun yang benar", persen(prediksi.directional_accuracy, 1))
+            if prediksi.beats_baseline:
+                st.success("Pada data uji, LSTM lebih baik dari tebakan sederhana.")
+            else:
+                st.warning(
+                    "Pada data uji, LSTM **tidak** lebih baik dari tebakan sederhana. Artinya prediksi untuk saham "
+                    "ini belum bisa diandalkan, dan tidak dihitung di tab Rekomendasi."
+                )
+
+            with st.expander("Batasan model"):
+                st.markdown(
+                    """
+- **Data yang dipakai:** hanya imbal hasil harian saham ini.
+- **Cara diuji:** sekitar 20% hari terakhir disisihkan dan tidak dipakai saat melatih.
+  Setelah diuji, model dilatih ulang dengan semua data untuk membuat prediksi.
+- **Rentang 90%:** dihitung dari kesalahan model pada data uji, dan makin lebar untuk hari yang makin jauh.
+- **Yang tidak terlihat oleh model:** berita, laporan keuangan, kondisi ekonomi, dan sentimen pasar.
+                    """
+                )
+
+if tab_tren.open:
+    with tab_tren:
+        tren = ambil_tren()
+        if tren is None:
+            st.warning(PESAN_DATA_KURANG)
+        else:
+            st.metric("Perkiraan arah 5 hari bursa ke depan", tren.predicted_trend)
+            st.caption(f"Keyakinan model: {persen(tren.confidence * 100, 0)}")
+            peluang = {nama: nilai * 100 for nama, nilai in tren.class_probabilities.items()}
+            tampilkan_grafik(percent_bar_chart(peluang, "Peluang Setiap Arah"))
+            st.caption(
+                f"Akurasi pada data uji: {persen(tren.train_accuracy * 100, 1)}. "
+                "“Naik” berarti lebih dari +2%, “Turun” berarti di bawah -2%, dan “Mendatar” di antaranya."
+            )
+
+if tab_risiko.open:
+    with tab_risiko:
+        for kolom, (label, nilai) in zip(
+            st.columns(5),
+            [
+                ("Imbal Hasil Tahunan", persen(risiko.annual_return_pct)),
+                ("Volatilitas Tahunan", persen(risiko.annual_volatility_pct)),
+                ("Rasio Sharpe", angka(risiko.sharpe_ratio)),
+                ("Penurunan Terdalam", persen(risiko.max_drawdown_pct)),
+                ("Skor Risiko", f"{angka(risiko.risk_score, 0)}/100"),
+            ],
+        ):
+            kolom.metric(label, nilai)
+        st.progress(min(risiko.risk_score / 100, 1.0))
+        st.caption(
+            f"Rentang data: {PERIODE[periode].lower()}. Makin tinggi skornya, makin berisiko. "
+            "Rasio Sharpe memakai asumsi suku bunga bebas risiko 2% per tahun."
+        )
+
+if tab_ai.open or tab_rekomendasi.open:
+    with tab_ai if tab_ai.open else tab_rekomendasi:
+        tren = ambil_tren()
+        if tren is None:
+            st.warning(PESAN_DATA_KURANG)
+        else:
+            prediksi = ambil_prediksi()
+            rekomendasi = buat_rekomendasi(prediksi, tren)
+
+            if tab_ai.open:
+                perubahan = None
+                if prediksi and prediksi.beats_baseline:
+                    perubahan = float((prediksi.forecast_values[-1] - harga_terakhir) / harga_terakhir * 100)
+                konteks = SummaryContext(
+                    ticker=kode,
+                    current_price=harga_tampil,
+                    rsi=float(indikator["rsi"].iloc[-1]),
+                    macd_signal="naik" if indikator["macd"]["Histogram"].iloc[-1] > 0 else "turun",
+                    ma20=float(indikator["moving_averages"]["MA20"].iloc[-1]),
+                    ma50=float(indikator["moving_averages"]["MA50"].iloc[-1]),
+                    forecast_change_pct=perubahan,
+                    trend=tren.predicted_trend,
+                    risk_score=risiko.risk_score,
+                    volatility_pct=risiko.annual_volatility_pct,
+                    recommendation=rekomendasi.action,
+                )
+                with st.spinner("Menulis ringkasan..."):
+                    ringkasan = buat_ringkasan(konteks)
+                if ringkasan.source != "template":
+                    st.caption(f"Ditulis oleh {ringkasan.source} dari angka yang dihitung aplikasi ini.")
+                elif ringkasan.failed:
+                    st.warning(
+                        f"Layanan AI ({', '.join(ringkasan.failed)}) sedang tidak bisa dipakai. "
+                        "Teks di bawah ini **ringkasan template**, bukan tulisan AI."
+                    )
+                else:
+                    st.info("Teks di bawah ini **ringkasan template**, bukan tulisan AI, karena layanan AI tidak diaktifkan.")
+                st.markdown(f"> {ringkasan.text}")
+            else:
+                warna = {"BELI": "green", "TAHAN": "orange", "JUAL": "red"}[rekomendasi.action]
+                st.markdown(f"## :{warna}[{rekomendasi.action}]")
+                st.markdown(
+                    f"Skor **{angka(rekomendasi.score, 1, tanda=True)}** dari rentang -{SKOR_MAKSIMAL} sampai "
+                    f"+{SKOR_MAKSIMAL}. BELI mulai dari +20, JUAL mulai dari -20, dan di antaranya TAHAN."
+                )
+                st.write("**Alasannya:**")
+                for alasan in rekomendasi.reasons:
+                    st.markdown(f"- {alasan}")
+                st.caption("Rekomendasi ini hasil rumus sederhana dari data historis. Bukan nasihat investasi.")
+
+# Selalu dijalankan supaya isian tidak hilang saat pindah tab. Data baru diambil saat tombolnya diklik.
+with tab_simulasi:
+    hari_ini = date.today()
+    st.subheader(f"Kalau dulu beli {kode}")
+    awal_data = riwayat.index[0].date()
+    tanggal_awal = max(awal_data, hari_ini - timedelta(days=365))
+    k1, k2 = st.columns(2)
+    modal = k1.number_input("Modal (Rp)", min_value=10_000, value=10_000_000, step=1_000_000, key="modal")
+    tanggal_beli = k2.date_input(
+        "Tanggal beli",
+        value=tanggal_awal,
+        min_value=awal_data,
+        max_value=hari_ini,
+        format="DD/MM/YYYY",
+        key=f"tanggal_beli_{kode}_{periode}",
+    )
+    st.caption(f"Modal: {rupiah(modal)}")
+
+    if st.button("Hitung simulasi"):
+        try:
+            hasil = simulate_investment(riwayat, kode, modal, tanggal_beli)
+        except ValueError as error:
+            st.warning(str(error))
+        else:
+            k1, k2, k3 = st.columns(3)
+            k1.metric("Nilai Sekarang", rupiah(hasil.current_value))
+            k2.metric("Untung / Rugi", rupiah(hasil.profit_loss), persen(hasil.return_pct, tanda=True))
+            k3.metric("Jumlah Saham", f"{angka(hasil.shares_purchased)} lembar")
+            st.caption(f"Dihitung dari harga penutupan {tanggal(hasil.purchase_date)}.")
+
+    st.divider()
+    st.subheader("Bandingkan beberapa saham")
+    kode_banding = st.multiselect(
+        "Kode saham",
+        options=list(SAHAM_POPULER),
+        default=["BBCA", "TLKM", "ASII"],
+        format_func=label_saham,
+        accept_new_options=True,
+        max_selections=8,
+        placeholder="Pilih atau ketik kode",
+        key="kode_banding",
+    )
+    k1, k2 = st.columns(2)
+    modal_banding = k1.number_input(
+        "Modal per saham (Rp)", min_value=10_000, value=10_000_000, step=1_000_000, key="modal_banding"
+    )
+    tanggal_banding = k2.date_input(
+        "Tanggal beli",
+        value=hari_ini - timedelta(days=365),
+        min_value=date(2000, 1, 1),
+        max_value=hari_ini,
+        format="DD/MM/YYYY",
+        key="tanggal_banding",
+    )
+    st.caption(f"Modal per saham: {rupiah(modal_banding)}")
+
+    if st.button("Bandingkan"):
+        daftar_hasil = []
+        sudah = set()
+        with st.spinner("Mengambil data..."):
+            for teks in kode_banding:
+                try:
+                    k = normalisasi_kode(teks)
+                    if k in sudah:
+                        continue
+                    sudah.add(k)
+                    # Data diambil sejak tanggal beli, tidak bergantung pada rentang di menu samping.
+                    data = ambil_harga_sejak(simbol_yahoo(k), tanggal_banding)
+                    daftar_hasil.append(simulate_investment(data, k, modal_banding, tanggal_banding))
+                except (DataTidakDitemukan, GagalMengambilData) as error:
+                    st.warning(pesan_gagal(k, error))
+                except ValueError as error:
+                    st.warning(f"{label_saham(teks)}: {error}")
+
+        if daftar_hasil:
+            tabel = compare_scenarios(daftar_hasil)
+            st.dataframe(
+                tabel.style.format(
+                    {
+                        "Tanggal Beli": tanggal,
+                        "Lembar Saham": angka,
+                        "Imbal Hasil (%)": lambda v: angka(v, 2, tanda=True),
+                        **{kolom: lambda v: angka(v, 0) for kolom in tabel.columns if "(Rp)" in kolom},
+                    }
+                ),
+                hide_index=True,
+            )
+            tampilkan_grafik(percent_bar_chart(dict(zip(tabel["Kode"], tabel["Imbal Hasil (%)"])), "Imbal Hasil"))
+        elif not kode_banding:
+            st.info("Pilih minimal satu saham dulu.")
+
+    st.caption(
+        "Simulasi memakai harga yang sudah disesuaikan dengan dividen dan stock split, belum termasuk biaya "
+        "transaksi dan pajak. Pembelian asli di BEI memakai satuan lot (1 lot = 100 lembar)."
     )

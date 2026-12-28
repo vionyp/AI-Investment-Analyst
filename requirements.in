@@ -1,0 +1,18 @@
+# Dependensi langsung. requirements.txt dibuat dari berkas ini:
+#   uv pip compile requirements.in --universal --python-version 3.12 -o requirements.txt
+streamlit==1.60.0
+yfinance==1.5.2
+pandas==2.3.3
+numpy==2.2.6
+plotly==6.9.0
+scikit-learn==1.7.2
+# Paket CPU: model sama persis, tapi tanpa pustaka GPU yang besar.
+tensorflow-cpu==2.20.0 ; sys_platform != "darwin"
+tensorflow==2.20.0 ; sys_platform == "darwin"
+openai==2.48.0
+google-genai==3.12.0
+python-dotenv==1.2.2
+# Login Google dan database.
+Authlib==1.10.0
+SQLAlchemy==2.1.10
+psycopg[binary]==3.3.11

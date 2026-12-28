@@ -1,0 +1,12 @@
+[theme]
+base = "dark"
+
+[client]
+# Pengunjung tidak perlu melihat kode atau detail error. Detailnya tetap ada di log.
+showErrorDetails = "none"
+toolbarMode = "viewer"
+# Menunya dibuat sendiri di utils/tampilan.py.
+showSidebarNavigation = false
+
+[browser]
+gatherUsageStats = false

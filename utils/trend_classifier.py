@@ -1,7 +1,7 @@
 """
 trend_classifier.py
 --------------------
-Classifies the near-term trend of a stock as Bullish, Bearish, or Sideways
+Classifies the near-term trend of a stock as Naik (bullish), Turun (bearish), or Mendatar (sideways)
 using a scikit-learn Random Forest classifier trained on engineered
 technical features (returns, moving-average relationships, RSI, MACD).
 
@@ -21,7 +21,7 @@ from sklearn.model_selection import train_test_split
 
 from utils.indicators import compute_rsi, compute_macd, add_moving_averages
 
-TREND_LABELS = {0: "Bearish", 1: "Sideways", 2: "Bullish"}
+TREND_LABELS = {0: "Turun", 1: "Mendatar", 2: "Naik"}
 
 
 @dataclass
@@ -61,9 +61,11 @@ def _label_future_trend(
         - Bullish (2) if forward return > bullish_threshold
         - Bearish (0) if forward return < bearish_threshold
         - Sideways (1) otherwise
+        - NaN for the last `horizon` rows, whose outcome isn't known yet
     """
     forward_return = close.shift(-horizon) / close - 1
-    labels = pd.Series(1, index=close.index)  # default: Sideways
+    labels = pd.Series(1.0, index=close.index)  # default: Sideways
+    labels[forward_return.isna()] = np.nan
     labels[forward_return > bullish_threshold] = 2
     labels[forward_return < bearish_threshold] = 0
     return labels
@@ -99,14 +101,14 @@ class TrendClassifier:
         data = data.dropna()
 
         if len(data) < 50:
-            raise ValueError("Not enough data to train a reliable trend classifier.")
+            raise ValueError("Data terlalu sedikit untuk melatih model tren.")
 
         # The most recent `horizon` rows have no valid forward-looking label
         # and are held out purely for live prediction.
         live_features = features.ffill().iloc[[-1]]
 
         X = data.drop(columns=["label"])
-        y = data["label"]
+        y = data["label"].astype(int)
 
         X_train, X_test, y_train, y_test = train_test_split(
             X, y, test_size=0.2, random_state=42, shuffle=False

@@ -31,7 +31,8 @@ Forecasts should be treated as one input among many, not a guarantee.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import pickle
+import sys
 from typing import Optional
 
 import numpy as np
@@ -46,38 +47,13 @@ from tensorflow.keras.models import Sequential
 from tensorflow.keras.layers import LSTM, Dense, Dropout, Input
 from tensorflow.keras.callbacks import EarlyStopping
 
+from utils.prediksi import ForecastResult
+
 tf.random.set_seed(42)
 np.random.seed(42)
 
 # z-score for the two-sided 90% uncertainty band around the forecast.
 BAND_Z = 1.645
-
-
-@dataclass
-class ForecastResult:
-    """Container for everything the UI needs to render a forecast."""
-
-    forecast_dates: pd.DatetimeIndex
-    forecast_values: np.ndarray
-    lower_band: np.ndarray
-    upper_band: np.ndarray
-    # Out-of-sample (held-out test set) one-day-ahead errors of the LSTM.
-    mae: float
-    rmse: float
-    mape: float
-    # Same errors for the naive "tomorrow = today" baseline on the same days.
-    baseline_mae: float
-    baseline_rmse: float
-    baseline_mape: float
-    # Share of test days where the LSTM got the direction (up/down) right.
-    directional_accuracy: float
-    n_test_days: int
-    history_used: pd.Series = field(repr=False)
-
-    @property
-    def beats_baseline(self) -> bool:
-        """True if the LSTM's out-of-sample RMSE is lower than the naive baseline's."""
-        return self.rmse < self.baseline_rmse
 
 
 class LSTMForecaster:
@@ -178,8 +154,8 @@ class LSTMForecaster:
         n_train = len(returns) - n_test
         if n_train < self.lookback + 30:
             raise ValueError(
-                f"Not enough historical data ({len(prices)} rows) to train and test an "
-                f"LSTM with a {self.lookback}-day lookback. Try a longer period."
+                f"Data harga baru {len(prices)} hari, terlalu sedikit untuk melatih dan menguji LSTM. "
+                "Coba pilih periode yang lebih panjang."
             )
 
         # ---- 1-2. Fit on the training slice only ----
@@ -330,5 +306,23 @@ class LSTMForecaster:
             baseline_mape=m["baseline_mape"],
             directional_accuracy=m["directional_accuracy"],
             n_test_days=int(m["n_test_days"]),
-            history_used=close_prices,
         )
+
+
+def main() -> None:
+    """Run as a separate process by utils/prediksi.py: prices in on stdin, result out on stdout."""
+    output = sys.stdout.buffer
+    sys.stdout = sys.stderr  # so nothing TensorFlow prints can corrupt the result
+    close_prices = pickle.load(sys.stdin.buffer)
+    try:
+        forecaster = LSTMForecaster(lookback=60, forecast_horizon=7)
+        forecaster.train(close_prices, epochs=25, verbose=0)
+        result = forecaster.forecast(close_prices)
+    except ValueError as error:  # not enough data
+        result = error
+    pickle.dump(result, output)
+    output.flush()
+
+
+if __name__ == "__main__":
+    main()

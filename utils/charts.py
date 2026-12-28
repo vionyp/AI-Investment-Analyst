@@ -1,174 +1,128 @@
-"""
-charts.py
----------
-Builds all interactive Plotly figures used by the Streamlit UI:
-    - Candlestick chart with moving average overlays
-    - RSI chart with overbought/oversold zones
-    - MACD chart with histogram
-    - Bollinger Bands chart
-    - ATR chart
-    - LSTM forecast chart (actual vs predicted, with confidence band)
-
-Keeping chart construction separate from app.py keeps the UI layer thin
-and makes each chart independently testable / reusable.
-"""
+"""Grafik Plotly untuk semua halaman. Label dan angka berformat Indonesia."""
 
 from __future__ import annotations
 
 import pandas as pd
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
+
+# Tombol bawaan Plotly berbahasa Inggris, jadi disembunyikan.
+PLOTLY_CONFIG = {"displayModeBar": False}
 
 
-def candlestick_with_moving_averages(df_with_ma: pd.DataFrame, ticker: str) -> go.Figure:
-    """Interactive candlestick chart overlaid with MA20 / MA50 / MA200."""
-    fig = go.Figure()
+def _rapikan(fig: go.Figure, judul: str, tinggi: int, simbol: str | None = None) -> go.Figure:
+    """Tata letak bersama. `simbol` (misalnya 'Rp') menandai sumbu Y sebagai harga."""
+    fig.update_layout(
+        title=judul,
+        template="plotly_dark",
+        height=tinggi,
+        separators=",.",  # koma desimal, titik ribuan
+        margin=dict(l=10, r=10, t=80, b=10),
+        legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0),
+        hovermode="x unified",
+    )
+    fig.update_xaxes(tickformat="%d/%m/%Y", hoverformat="%d/%m/%Y", nticks=7)
+    if simbol:
+        fig.update_yaxes(tickprefix=simbol, tickformat=",.0f", hoverformat=",.0f")
+    else:
+        fig.update_yaxes(hoverformat=",.2f")
+    return fig
 
-    fig.add_trace(
+
+def _garis(x, y, nama: str, warna: str, tebal: float = 1.5, **lain) -> go.Scatter:
+    return go.Scatter(x=x, y=y, mode="lines", name=nama, line=dict(color=warna, width=tebal), **lain)
+
+
+def candlestick_with_moving_averages(df_with_ma: pd.DataFrame, nama: str, simbol: str = "Rp") -> go.Figure:
+    """Candlestick dengan MA20 / MA50 / MA200."""
+    x = df_with_ma.index
+    fig = go.Figure(
         go.Candlestick(
-            x=df_with_ma.index,
+            x=x,
             open=df_with_ma["Open"],
             high=df_with_ma["High"],
             low=df_with_ma["Low"],
             close=df_with_ma["Close"],
-            name="Price",
+            name="Harga",
+            # Teks hover bawaan candlestick berbahasa Inggris, jadi harga penutupan memakai garis di bawah.
+            hoverinfo="skip",
         )
     )
-
-    ma_colors = {"MA20": "#f39c12", "MA50": "#3498db", "MA200": "#9b59b6"}
-    for ma_col, color in ma_colors.items():
-        if ma_col in df_with_ma.columns:
-            fig.add_trace(
-                go.Scatter(
-                    x=df_with_ma.index,
-                    y=df_with_ma[ma_col],
-                    mode="lines",
-                    name=ma_col,
-                    line=dict(width=1.5, color=color),
-                )
-            )
-
-    fig.update_layout(
-        title=f"{ticker} Price with Moving Averages",
-        xaxis_title="Date",
-        yaxis_title="Price (USD)",
-        xaxis_rangeslider_visible=False,
-        template="plotly_dark",
-        height=500,
-        legend=dict(orientation="h", y=1.02, x=0),
-    )
-    return fig
+    fig.add_trace(_garis(x, df_with_ma["Close"], "Penutupan", "rgba(0,0,0,0)", showlegend=False))
+    for kolom, warna in {"MA20": "#f39c12", "MA50": "#3498db", "MA200": "#9b59b6"}.items():
+        fig.add_trace(_garis(x, df_with_ma[kolom], kolom, warna))
+    fig.update_layout(xaxis_rangeslider_visible=False)
+    return _rapikan(fig, f"Harga {nama} dan Rata-rata Bergerak", 500, simbol)
 
 
 def rsi_chart(rsi: pd.Series) -> go.Figure:
-    """RSI line chart with shaded overbought (>70) / oversold (<30) zones."""
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=rsi.index, y=rsi, mode="lines", name="RSI", line=dict(color="#2ecc71")))
-    fig.add_hline(y=70, line_dash="dash", line_color="red", annotation_text="Overbought")
-    fig.add_hline(y=30, line_dash="dash", line_color="blue", annotation_text="Oversold")
-    fig.update_layout(
-        title="Relative Strength Index (RSI)",
-        yaxis_title="RSI",
-        template="plotly_dark",
-        height=300,
-    )
-    return fig
+    fig = go.Figure(_garis(rsi.index, rsi, "RSI", "#2ecc71"))
+    fig.add_hline(y=70, line_dash="dash", line_color="red", annotation_text="Jenuh beli")
+    fig.add_hline(y=30, line_dash="dash", line_color="#3498db", annotation_text="Jenuh jual")
+    return _rapikan(fig, "RSI (Relative Strength Index)", 300)
 
 
 def macd_chart(macd_df: pd.DataFrame) -> go.Figure:
-    """MACD line, signal line, and histogram."""
-    fig = make_subplots(specs=[[{"secondary_y": False}]])
-    fig.add_trace(go.Scatter(x=macd_df.index, y=macd_df["MACD"], name="MACD", line=dict(color="#3498db")))
-    fig.add_trace(go.Scatter(x=macd_df.index, y=macd_df["Signal"], name="Signal", line=dict(color="#e67e22")))
-
-    colors = ["#2ecc71" if v >= 0 else "#e74c3c" for v in macd_df["Histogram"]]
-    fig.add_trace(go.Bar(x=macd_df.index, y=macd_df["Histogram"], name="Histogram", marker_color=colors))
-
-    fig.update_layout(title="MACD", template="plotly_dark", height=300)
-    return fig
+    x = macd_df.index
+    fig = go.Figure([_garis(x, macd_df["MACD"], "MACD", "#3498db"), _garis(x, macd_df["Signal"], "Sinyal", "#e67e22")])
+    warna = ["#2ecc71" if v >= 0 else "#e74c3c" for v in macd_df["Histogram"]]
+    fig.add_trace(go.Bar(x=x, y=macd_df["Histogram"], name="Histogram", marker_color=warna))
+    return _rapikan(fig, "MACD", 300)
 
 
-def bollinger_chart(close: pd.Series, bands: pd.DataFrame) -> go.Figure:
-    """Price series with upper/middle/lower Bollinger Bands."""
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=bands.index, y=bands["Upper"], name="Upper Band", line=dict(color="#7f8c8d", width=1)))
+def bollinger_chart(close: pd.Series, bands: pd.DataFrame, simbol: str = "Rp") -> go.Figure:
+    x = bands.index
+    fig = go.Figure(
+        [
+            _garis(x, bands["Upper"], "Pita atas", "#7f8c8d", 1),
+            _garis(x, bands["Lower"], "Pita bawah", "#7f8c8d", 1, fill="tonexty", fillcolor="rgba(127,140,141,0.15)"),
+            _garis(x, bands["Middle"], "Tengah (MA20)", "#f1c40f"),
+            _garis(close.index, close, "Penutupan", "#ecf0f1"),
+        ]
+    )
+    return _rapikan(fig, "Bollinger Bands", 350, simbol)
+
+
+def atr_chart(atr: pd.Series, simbol: str = "Rp") -> go.Figure:
+    fig = go.Figure(_garis(atr.index, atr, "ATR", "#e74c3c"))
+    return _rapikan(fig, "ATR (rata-rata rentang gerak harian)", 350, simbol)
+
+
+def forecast_chart(history: pd.Series, forecast, nama: str) -> go.Figure:
+    """Harga terakhir dan prediksi LSTM (`ForecastResult`) dengan rentang 90%."""
+    x = list(forecast.forecast_dates)
+    fig = go.Figure(_garis(history.index, history, "Harga asli", "#3498db"))
     fig.add_trace(
         go.Scatter(
-            x=bands.index,
-            y=bands["Lower"],
-            name="Lower Band",
-            line=dict(color="#7f8c8d", width=1),
-            fill="tonexty",
-            fillcolor="rgba(127,140,141,0.15)",
-        )
-    )
-    fig.add_trace(go.Scatter(x=bands.index, y=bands["Middle"], name="Middle (SMA20)", line=dict(color="#f1c40f")))
-    fig.add_trace(go.Scatter(x=close.index, y=close, name="Close", line=dict(color="#ecf0f1", width=1.5)))
-
-    fig.update_layout(title="Bollinger Bands", template="plotly_dark", height=350)
-    return fig
-
-
-def atr_chart(atr: pd.Series) -> go.Figure:
-    """Average True Range volatility chart."""
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=atr.index, y=atr, mode="lines", name="ATR", line=dict(color="#e74c3c")))
-    fig.update_layout(title="Average True Range (ATR)", yaxis_title="ATR", template="plotly_dark", height=300)
-    return fig
-
-
-def forecast_chart(
-    history: pd.Series,
-    forecast_dates: pd.DatetimeIndex,
-    forecast_values,
-    lower_band=None,
-    upper_band=None,
-    ticker: str = "",
-) -> go.Figure:
-    """
-    Plot recent actual prices alongside the forecasted future prices.
-
-    Args:
-        history: Recent actual close-price series (already trimmed to a
-            reasonable lookback window for readability).
-        forecast_dates: Dates for the forecasted points.
-        forecast_values: Predicted close prices.
-        lower_band / upper_band: Optional confidence interval bounds.
-        ticker: Ticker symbol for the chart title.
-    """
-    fig = go.Figure()
-
-    fig.add_trace(
-        go.Scatter(x=history.index, y=history, mode="lines", name="Actual", line=dict(color="#3498db"))
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=forecast_dates,
-            y=forecast_values,
+            x=x,
+            y=forecast.forecast_values,
             mode="lines+markers",
-            name="Forecast",
+            name="Prediksi",
             line=dict(color="#f39c12", dash="dash"),
         )
     )
-
-    if lower_band is not None and upper_band is not None:
-        fig.add_trace(
-            go.Scatter(
-                x=list(forecast_dates) + list(forecast_dates)[::-1],
-                y=list(upper_band) + list(lower_band)[::-1],
-                fill="toself",
-                fillcolor="rgba(243,156,18,0.2)",
-                line=dict(color="rgba(255,255,255,0)"),
-                name="Confidence Interval",
-                showlegend=True,
-            )
+    fig.add_trace(_garis(x, forecast.upper_band, "Batas atas 90%", "rgba(243,156,18,0.4)", 1))
+    fig.add_trace(
+        _garis(
+            x, forecast.lower_band, "Batas bawah 90%", "rgba(243,156,18,0.4)", 1,
+            fill="tonexty", fillcolor="rgba(243,156,18,0.2)",
         )
-
-    fig.update_layout(
-        title=f"{ticker} 7-Day Price Forecast",
-        xaxis_title="Date",
-        yaxis_title="Price (USD)",
-        template="plotly_dark",
-        height=450,
     )
+    return _rapikan(fig, f"Prediksi Harga {nama} 7 Hari Bursa", 450, "Rp")
+
+
+def percent_bar_chart(values: dict[str, float], judul: str) -> go.Figure:
+    """Grafik batang untuk nilai persen, misalnya {'Naik': 55.0}."""
+    fig = go.Figure(
+        go.Bar(
+            x=list(values),
+            y=list(values.values()),
+            marker_color=["#2ecc71" if v >= 0 else "#e74c3c" for v in values.values()],
+            texttemplate="%{y:,.1f}%",
+            hoverinfo="skip",
+        )
+    )
+    fig = _rapikan(fig, judul, 320)
+    fig.update_layout(hovermode=False)
+    fig.update_xaxes(type="category", tickformat=None)
+    fig.update_yaxes(ticksuffix="%")
     return fig

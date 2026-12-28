@@ -39,24 +39,26 @@ def compute_daily_returns(close: pd.Series) -> pd.Series:
     return close.pct_change().dropna()
 
 
-def compute_annualized_return(close: pd.Series) -> float:
+def compute_annualized_return(close: pd.Series, periods_per_year: int = TRADING_DAYS_PER_YEAR) -> float:
     """
     Annualized return based on the total compounded return over the
     observed period, scaled to a 1-year horizon.
     """
     total_return = close.iloc[-1] / close.iloc[0] - 1
     n_days = len(close)
-    years = max(n_days / TRADING_DAYS_PER_YEAR, 1e-6)
+    years = max(n_days / periods_per_year, 1e-6)
     annualized = (1 + total_return) ** (1 / years) - 1
     return float(annualized * 100)
 
 
-def compute_annualized_volatility(returns: pd.Series) -> float:
+def compute_annualized_volatility(returns: pd.Series, periods_per_year: int = TRADING_DAYS_PER_YEAR) -> float:
     """Annualized volatility = daily std dev * sqrt(trading days per year)."""
-    return float(returns.std() * np.sqrt(TRADING_DAYS_PER_YEAR) * 100)
+    return float(returns.std() * np.sqrt(periods_per_year) * 100)
 
 
-def compute_sharpe_ratio(returns: pd.Series, risk_free_rate: float = 0.02) -> float:
+def compute_sharpe_ratio(
+    returns: pd.Series, risk_free_rate: float = 0.02, periods_per_year: int = TRADING_DAYS_PER_YEAR
+) -> float:
     """
     Sharpe ratio: excess return per unit of volatility.
 
@@ -64,12 +66,12 @@ def compute_sharpe_ratio(returns: pd.Series, risk_free_rate: float = 0.02) -> fl
         returns: Daily simple returns.
         risk_free_rate: Annual risk-free rate assumption (default 2%).
     """
-    excess_daily_rf = risk_free_rate / TRADING_DAYS_PER_YEAR
+    excess_daily_rf = risk_free_rate / periods_per_year
     excess_returns = returns - excess_daily_rf
     std = excess_returns.std()
     if std == 0 or np.isnan(std):
         return 0.0
-    sharpe = (excess_returns.mean() / std) * np.sqrt(TRADING_DAYS_PER_YEAR)
+    sharpe = (excess_returns.mean() / std) * np.sqrt(periods_per_year)
     return float(sharpe)
 
 
@@ -102,18 +104,20 @@ def compute_risk_score(volatility_pct: float, max_drawdown_pct: float, sharpe: f
     return float(round(min(max(score, 0), 100), 1))
 
 
-def analyze_risk(close: pd.Series) -> RiskMetrics:
+def analyze_risk(close: pd.Series, periods_per_year: int = TRADING_DAYS_PER_YEAR) -> RiskMetrics:
     """
     Run the full risk analysis pipeline on a close-price series.
+
+    `periods_per_year` is 252 for stocks and 365 for crypto, which trades every day.
 
     Returns:
         A populated RiskMetrics dataclass.
     """
     returns = compute_daily_returns(close)
 
-    annual_return = compute_annualized_return(close)
-    volatility = compute_annualized_volatility(returns)
-    sharpe = compute_sharpe_ratio(returns)
+    annual_return = compute_annualized_return(close, periods_per_year)
+    volatility = compute_annualized_volatility(returns, periods_per_year)
+    sharpe = compute_sharpe_ratio(returns, periods_per_year=periods_per_year)
     max_dd = compute_max_drawdown(close)
     risk_score = compute_risk_score(volatility, max_dd, sharpe)
 

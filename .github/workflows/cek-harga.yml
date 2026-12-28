@@ -1,0 +1,31 @@
+# Mengecek harga saham dan mengirim email. Panduan ada di README, bagian "Notifikasi email".
+name: Cek harga saham
+
+on:
+  schedule:
+    # Tiap 15 menit, Senin-Jumat 09.07-16.52 WIB (jam di sini UTC). GitHub bisa terlambat.
+    - cron: "7,22,37,52 2-9 * * 1-5"
+  workflow_dispatch: # tombol "Run workflow": mengirim email tes
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cek-harga
+
+jobs:
+  cek:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -q -c requirements.txt yfinance pandas sqlalchemy 'psycopg[binary]'
+      - run: python cek_harga.py ${{ github.event_name == 'workflow_dispatch' && '--tes' || '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          EMAIL_PENGIRIM: ${{ secrets.EMAIL_PENGIRIM }}
+          EMAIL_SANDI: ${{ secrets.EMAIL_SANDI }}
+          ALAMAT_SITUS: ${{ secrets.ALAMAT_SITUS }}

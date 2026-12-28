@@ -1,242 +1,163 @@
-# 📈 AI Investment Analyst
+# 📈 Analis Saham Indonesia
 
-An end-to-end, portfolio-ready web application that helps investors explore a stock's
-technicals, fundamentals, short-term forecast, and risk profile, and generates a
-transparent, rule-based **Buy / Hold / Sell** view — all backed by an AI-generated,
-plain-English summary.
+Aplikasi web untuk melihat grafik, indikator teknikal, prediksi jangka pendek, risiko, dan
+simulasi investasi saham Bursa Efek Indonesia (BEI), ditambah satu halaman Bitcoin.
+Bisa dipakai tanpa login. Login Google hanya untuk menyimpan daftar saham dan menerima email.
 
-> **This project does not, and cannot, perfectly predict the stock market.** Every
-> forecast, trend classification, and recommendation is derived from historical data
-> using statistical and machine-learning models with well-known limitations. Nothing
-> in this application constitutes financial advice.
+> **Bukan nasihat investasi.** Semua angka, prediksi, dan rekomendasi dihitung otomatis dari
+> data historis untuk tujuan edukasi, dan bisa salah.
 
----
+![Halaman utama](images/beranda.png)
 
-## Table of Contents
+## Menjalankan di komputer sendiri
 
-- [Project Overview](#project-overview)
-- [Problem Statement](#problem-statement)
-- [Business Value](#business-value)
-- [Features](#features)
-- [Dataset](#dataset)
-- [Model Architecture](#model-architecture)
-- [Evaluation Metrics](#evaluation-metrics)
-- [Folder Structure](#folder-structure)
-- [Installation Guide](#installation-guide)
-- [Screenshots](#screenshots)
-- [Future Improvements](#future-improvements)
+**Windows, cara cepat:** pasang [Python 3.12](https://www.python.org/downloads/), lalu klik dua kali
+`jalankan.bat`. Pertama kali butuh internet, sekitar 5-10 menit, dan ruang sekitar 2 GB.
 
----
-
-## Project Overview
-
-AI Investment Analyst is a Streamlit web app that combines classical technical
-analysis, fundamental snapshots, a deep-learning price forecaster, a machine-learning
-trend classifier, a quantitative risk engine, and an LLM-generated narrative summary
-into a single interactive dashboard. It also includes a portfolio simulator for
-exploring "what if I had invested $X on date Y" scenarios across one or many tickers.
-
-## Problem Statement
-
-Individual investors are often faced with fragmented tools: one app for charts,
-another for fundamentals, a spreadsheet for risk metrics, and no single place that
-ties it all together into a coherent, explainable view. Meanwhile, many "AI stock
-predictor" tools overstate their certainty, implying they can reliably predict future
-prices. This project aims to demonstrate a more honest approach: combine multiple
-complementary signals, present their **uncertainty** clearly, and let the investor
-make the final call.
-
-## Business Value
-
-- **Consolidation** — replaces several disconnected tools with one dashboard.
-- **Transparency** — every recommendation shows *why* it was generated (rule-based
-  scoring, not a black box).
-- **Education** — surfaces model limitations, confidence intervals, and evaluation
-  metrics rather than hiding them.
-- **Decision support, not automation** — designed to inform a human decision, not
-  replace one.
-
-## Features
-
-1. **Stock Search** — enter any ticker (AAPL, NVDA, MSFT, GOOGL, TSLA, …) and pull
-   fresh historical data automatically via `yfinance`.
-2. **Interactive Dashboard** — current price, market cap, P/E ratio, dividend yield,
-   52-week high/low, volume, and company overview.
-3. **Candlestick Chart** — interactive Plotly candlesticks with MA20 / MA50 / MA200
-   overlays.
-4. **Technical Indicators** — RSI, MACD, Bollinger Bands, EMA, and ATR, each
-   plotted interactively.
-5. **Deep Learning Price Forecast** — a TensorFlow/Keras LSTM forecasts the next 7
-   trading days, with an uncertainty band and actual-vs-predicted visualization.
-6. **Trend Classification** — a Random Forest classifier labels the near-term regime
-   as **Bullish**, **Bearish**, or **Sideways**, with class probabilities.
-7. **Risk Analysis** — annualized volatility, maximum drawdown, Sharpe ratio, annual
-   return, and a composite 0–100 risk score.
-8. **AI Investment Summary** — an LLM (OpenAI GPT or Google Gemini, with a
-   deterministic local fallback) narrates the computed metrics in plain English.
-9. **Buy / Hold / Sell Recommendation** — combines technicals, forecast, trend, and
-   risk into a single scored recommendation with itemized reasoning.
-10. **Portfolio Simulator** — enter an amount, purchase date, and ticker to see
-    current value, profit/loss, and return %.
-11. **What-If Scenarios** — compare multiple tickers and/or amounts side by side.
-12. **Performance Evaluation** — MAE, RMSE, and MAPE for the LSTM forecaster,
-    computed via walk-forward backtesting.
-13. **Explainability** — every tab that uses a model surfaces its confidence,
-    accuracy, and stated limitations.
-
-## Dataset
-
-All price and fundamental data is pulled live via the [`yfinance`](https://pypi.org/project/yfinance/)
-package, which wraps Yahoo Finance's public endpoints. No dataset is bundled with the
-repository — the app always analyzes fresh data for whatever ticker the user enters.
-
-- **History window:** configurable (6 months to max available), daily bars.
-- **Fields used:** Open, High, Low, Close, Volume, plus fundamental snapshot fields
-  (market cap, trailing P/E, dividend yield, 52-week range, sector/industry, business
-  summary).
-
-## Model Architecture
-
-### LSTM Price Forecaster (`utils/lstm_forecast.py`)
-
-A univariate, sliding-window LSTM trained per-ticker, per-session:
-
-```
-Input (60-day lookback, 1 feature: scaled close price)
-  → LSTM(64, return_sequences=True)
-  → Dropout(0.2)
-  → LSTM(32)
-  → Dropout(0.2)
-  → Dense(16, relu)
-  → Dense(1)               # next day's scaled close price
-```
-
-- Data is scaled with `MinMaxScaler` and windowed into 60-day sequences.
-- Trained with Adam + MSE loss, early stopping on validation loss.
-- 7-day-ahead forecasts are produced **recursively**: each predicted day is fed back
-  in as input for the next prediction. The confidence band widens with each step
-  (scaled by `sqrt(step)` × backtested RMSE) to reflect compounding uncertainty.
-
-### Trend Classifier (`utils/trend_classifier.py`)
-
-A `RandomForestClassifier` (200 trees, max depth 6, balanced class weights) trained
-on engineered features: RSI, MACD histogram, 5/10-day returns, price-vs-MA20/MA50
-distance, and rolling 10-day volatility. Labels are derived from realized 5-day
-forward returns (thresholds at ±2%).
-
-### Recommendation Engine (`utils/recommendation.py`)
-
-A transparent, additive rule-based scorer (not a black-box model) that combines:
-RSI extremes, MACD momentum sign, LSTM-implied expected return, trend-classifier
-output (weighted by its own confidence), and a risk-based dampening term — producing
-a score from −100 to +100 and a BUY / HOLD / SELL label with itemized reasons.
-
-## Evaluation Metrics
-
-The LSTM forecaster is evaluated via walk-forward backtesting on historical data:
-
-| Metric | Description |
-|---|---|
-| **MAE**  | Mean Absolute Error, in price units |
-| **RMSE** | Root Mean Squared Error, in price units (also used to size the confidence band) |
-| **MAPE** | Mean Absolute Percentage Error |
-
-The trend classifier reports held-out validation accuracy on a chronological
-train/test split (no shuffling, to avoid look-ahead leakage).
-
-## Folder Structure
-
-```
-AI-Investment-Analyst/
-│
-├── app.py                  # Streamlit entry point / UI orchestration
-├── requirements.txt
-├── README.md
-├── notebooks/               # exploratory notebooks (optional)
-├── data/                    # local data cache / exports (optional, gitignored)
-├── models/                  # saved model artifacts (optional)
-├── utils/
-│   ├── __init__.py
-│   ├── data_loader.py       # yfinance data & fundamentals
-│   ├── indicators.py        # RSI, MACD, Bollinger, EMA, ATR
-│   ├── charts.py            # Plotly figure builders
-│   ├── risk.py               # volatility, drawdown, Sharpe, risk score
-│   ├── lstm_forecast.py     # LSTM training / forecasting / evaluation
-│   ├── trend_classifier.py  # Random Forest Bullish/Bearish/Sideways classifier
-│   ├── recommendation.py    # Buy/Hold/Sell scoring engine
-│   ├── ai_summary.py        # OpenAI/Gemini narrative generation + fallback
-│   └── portfolio.py         # portfolio simulation & what-if comparisons
-├── assets/                  # static assets (css, icons, etc.)
-├── images/                  # README screenshots
-└── outputs/                 # exported reports / charts (optional)
-```
-
-## Installation Guide
-
-### 1. Clone and set up a virtual environment
+**Cara manual (Python 3.12 atau 3.13):**
 
 ```bash
-git clone <your-repo-url>
-cd AI-Investment-Analyst
-python3 -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-```
-
-### 2. Install dependencies
-
-```bash
+python -m venv .venv
+.venv\Scripts\activate          # Mac/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-> **Note:** TensorFlow is a large dependency. If you only want the technical /
-> fundamental / risk / portfolio features without the LSTM forecast, you can
-> comment out the `tensorflow` line, but the Price Forecast tab requires it.
-
-### 3. (Optional) Configure an LLM API key
-
-The AI Summary tab works out of the box with a deterministic local fallback. To use
-a real LLM instead, set one of:
-
-```bash
-export OPENAI_API_KEY="sk-..."
-# or
-export GEMINI_API_KEY="..."
-```
-
-You can also place these in a `.env` file and load them with `python-dotenv`.
-
-### 4. Run the app
-
-```bash
 streamlit run app.py
 ```
 
-Then open the URL Streamlit prints (typically `http://localhost:8501`) and enter a
-ticker such as `AAPL`, `NVDA`, `MSFT`, `GOOGL`, or `TSLA` in the sidebar.
+## Cara pakai
 
-## Screenshots
+1. Pilih saham di menu samping, atau ketik kodenya (`BBCA`, `bbca`, dan `BBCA.JK` sama saja).
+2. Pilih rentang data, lalu klik **Analisis**.
+3. Buka tab yang diinginkan. Prediksi Harga, Ringkasan AI, dan Rekomendasi perlu melatih model
+   dulu, jadi pertama kali dibuka butuh waktu lebih lama. Hasilnya disimpan 6 jam.
 
-_Add screenshots of the running app here, e.g._
+| Tab | Isi |
+|---|---|
+| Grafik Harga | Candlestick dengan rata-rata 20, 50, dan 200 hari |
+| Indikator Teknikal | RSI, Bollinger Bands, MACD, ATR |
+| Prediksi Harga | Prediksi LSTM 7 hari bursa, dibandingkan dengan tebakan sederhana |
+| Arah Tren | Peluang Turun, Mendatar, atau Naik dalam 5 hari bursa |
+| Analisis Risiko | Volatilitas, penurunan terdalam, rasio Sharpe, skor risiko |
+| Ringkasan AI | Rangkuman dari model AI, atau template kalau AI tidak tersedia |
+| Rekomendasi | BELI, TAHAN, atau JUAL beserta alasannya |
+| Simulasi Investasi | "Kalau dulu beli", dan perbandingan beberapa saham |
 
+![Prediksi harga](images/prediksi.png)
+![Rekomendasi](images/rekomendasi.png)
+![Halaman Bitcoin](images/bitcoin.png)
+
+## Notifikasi harga
+
+Buka halaman **Saham Saya**, isi kode saham, harga beli, dan target harga, lalu klik **Simpan**. Notifikasi
+muncul di semua halaman, dan dicek ulang tiap 5 menit selama situs terbuka.
+
+| Tanda | Artinya |
+|---|---|
+| 🟢 | Harga turun ke target belimu |
+| 🔴 | Harga naik ke target jualmu, atau naik 15% dari harga beli kalau target jual kosong |
+| 🟡 | Harga turun 7% dari harga beli |
+| 🔵 🟣 | Di luar kisaran normal 20 hari. Info statistik saja, tidak dikirim ke email |
+
+- **Tanpa login**: daftarnya disimpan di browser itu saja, dan notifikasi muncul selama situs terbuka.
+- **Login Google**: daftarnya disimpan di database dan bisa dibuka dari perangkat lain. Setelah **Nyalakan email**
+  diklik, notifikasi juga dikirim ke email akun itu walau situs ditutup.
+
+Harga dicek sekitar tiap 15 menit pada jam bursa. Ini tidak real-time: data Yahoo dan jadwal GitHub bisa terlambat.
+Sinyal yang sama tidak dikirim berulang selama masih aktif. Setiap email punya tautan untuk berhenti, dan pengguna
+bisa menghapus akunnya sendiri.
+
+## Mengaktifkan login dan email
+
+Hanya untuk pemilik aplikasi. Tanpa langkah ini situs tetap jalan, tapi tombol login tidak muncul.
+Kerjakan setelah aplikasi terpasang di Streamlit Cloud, karena alamatnya dibutuhkan. Semua layanannya punya paket gratis.
+
+**1. Database (Neon)**
+
+Buat proyek di [neon.com](https://neon.com), lalu salin **connection string**-nya (berawalan `postgresql://`).
+Tabelnya dibuat otomatis.
+
+**2. Login Google**
+
+1. Di [Google Auth Platform](https://console.cloud.google.com/auth/overview), buat proyek dan isi nama aplikasi serta
+   email. Pilih audiens **External**.
+2. Di **Clients**, buat client jenis **Web application** dengan dua *Authorized redirect URI*:
+   - `https://NAMA-APLIKASI.streamlit.app/oauth2callback`
+   - `http://localhost:8501/oauth2callback` (untuk mencoba di komputer sendiri)
+3. Di **Audience**, klik **Publish app** supaya semua orang bisa login.
+
+**3. Secrets di Streamlit Cloud**
+
+Isi di **Settings > Secrets**. `cookie_secret` adalah teks acak buatan sendiri, minimal 32 karakter.
+
+```toml
+DATABASE_URL = "postgresql://..."
+
+[auth]
+redirect_uri = "https://NAMA-APLIKASI.streamlit.app/oauth2callback"
+cookie_secret = "..."
+client_id = "..."
+client_secret = "..."
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
 ```
-images/dashboard.png
-images/candlestick.png
-images/forecast.png
-images/recommendation.png
+
+**4. Email (GitHub Actions)**
+
+1. Di akun Gmail pengirim, aktifkan Verifikasi 2 Langkah, lalu buat **sandi aplikasi** di
+   <https://myaccount.google.com/apppasswords>. Sebaiknya pakai Gmail khusus, karena alamatnya terlihat oleh penerima.
+2. Di GitHub, buka **Settings > Secrets and variables > Actions**, lalu buat secret berikut:
+   - `DATABASE_URL`: sama dengan langkah 1
+   - `EMAIL_PENGIRIM`: alamat Gmail pengirim
+   - `EMAIL_SANDI`: sandi aplikasi, bukan sandi akun
+   - `ALAMAT_SITUS`: misalnya `https://NAMA-APLIKASI.streamlit.app`
+3. Buka **Actions > Cek harga saham > Run workflow**. Email tes dikirim ke alamat pengirim saja.
+
+Gmail membatasi jumlah email per hari (sekitar 500). Di repositori publik, GitHub mematikan jadwal setelah 60 hari
+tanpa aktivitas, dan bisa diaktifkan lagi dari tab Actions.
+
+## Kunci API (opsional)
+
+Tanpa kunci, tab Ringkasan AI memakai template dan halaman menyebutkannya. Untuk memakai AI, isi
+salah satu: `GEMINI_API_KEY` atau `OPENAI_API_KEY`.
+
+- Lokal: salin `.env.example` menjadi `.env`, lalu isi.
+- Streamlit Cloud: isi di **Settings > Secrets**, contohnya di `.streamlit/secrets.toml.example`.
+
+Jangan pernah commit `.env` atau `secrets.toml`. Di aplikasi publik, semua pengunjung memakai kuota
+kunci milikmu, jadi pasang batas biaya di akun penyedianya.
+
+## Memasang di Streamlit Community Cloud
+
+1. Push repositori ini ke GitHub.
+2. Di [share.streamlit.io](https://share.streamlit.io), buat aplikasi baru dari repositori ini
+   dengan berkas utama `app.py`.
+3. Di **Advanced settings**, pilih **Python 3.12**.
+4. Pastikan aplikasinya diatur publik supaya bisa dibuka siapa saja.
+5. Untuk login dan email, lanjut ke "Mengaktifkan login dan email".
+
+Aplikasi yang lama tidak dibuka akan "tidur" dan perlu dibangunkan pengunjung berikutnya.
+
+## Cara kerja model
+
+- **LSTM** (`utils/lstm_forecast.py`): memakai 60 hari harga penutupan terakhir, dua lapis LSTM (64 dan 32),
+  dan dilatih khusus untuk saham yang dibuka. Dilatih di proses terpisah supaya memorinya langsung bebas.
+  Hasilnya bisa sedikit berbeda setiap kali dilatih ulang.
+- **Arah tren** (`utils/trend_classifier.py`): Random Forest. "Naik" berarti lebih dari +2% dan "Turun" di
+  bawah -2% dalam 5 hari bursa.
+- **Rekomendasi** (`utils/recommendation.py`): rumus terbuka dengan skor -75 sampai +75. LSTM hanya dihitung
+  kalau lebih akurat dari tebakan "harga besok = harga hari ini".
+
+## Batasan
+
+- Data dari Yahoo Finance bisa terlambat, tidak lengkap, atau sementara tidak tersedia.
+- Model hanya melihat harga, tidak tahu berita atau laporan keuangan.
+- Rekomendasi belum pernah diuji terhadap hasil investasi sebenarnya.
+
+## Untuk pengembang
+
+```bash
+python -m unittest discover tests    # sekitar 1 menit, tanpa internet
 ```
 
-## Future Improvements
-
-- Add multivariate LSTM inputs (volume, sentiment, sector indices) instead of price-only.
-- Persist trained models to `models/` and only retrain on a schedule instead of per session.
-- Add authentication and saved/multi-asset portfolios instead of single-session simulation.
-- Backtest the rule-based recommendation engine itself against historical outcomes.
-- Add news-sentiment analysis as an additional signal feeding the recommendation engine.
-- Containerize with Docker and add CI (lint + unit tests) via GitHub Actions.
-
----
-
-**Disclaimer:** This project is for educational and portfolio purposes only. It is
-not investment advice, and past performance (real or simulated) is not indicative of
-future results. Always do your own research and/or consult a licensed financial
-advisor before making investment decisions.
+- `app.py`: halaman saham. `pages/`: halaman Saham Saya dan Bitcoin. `cek_harga.py`: pengecek email. `utils/`: perhitungan, tampilan,
+  login (`akun.py`), dan database (`database.py`).
+- Versi paket diatur di `requirements.in`. `requirements.txt` dibuat darinya dengan
+  `uv pip compile requirements.in --universal --python-version 3.12 -o requirements.txt`.

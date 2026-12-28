@@ -1,4 +1,5 @@
 venv/
+.venv/
 __pycache__/
 *.pyc
 .env
@@ -8,4 +9,4 @@ models/*
 !models/.gitkeep
 outputs/*
 !outputs/.gitkeep
-.streamlit/
+.streamlit/secrets.toml
