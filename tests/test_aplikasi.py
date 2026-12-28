@@ -498,6 +498,17 @@ class HalamanTests(unittest.TestCase):
                 periksa(app.switch_page(halaman).run())
             self.assertEqual(app.title[0].value, "🔔 My Stocks")
 
+    def test_kebijakan_privasi(self):
+        app = aplikasi().run()
+        self.assertIn("Kebijakan Privasi", [e.proto.label for e in app.main.get("page_link")])
+        for bahasa, judul, isi in (("id", "Kebijakan Privasi", "Hapus akun"), ("en", "Privacy Policy", "Delete account")):
+            app = aplikasi()
+            app.query_params["lang"] = bahasa
+            app.switch_page("pages/kebijakan_privasi.py").run()
+            self.assertFalse(app.exception, app.exception)
+            self.assertIn(judul, app.title[0].value)
+            self.assertIn(isi, " ".join(m.value for m in app.markdown))
+
     def test_tautan_bahasa(self):
         self.addCleanup(atur_bahasa, None)
         app = aplikasi()

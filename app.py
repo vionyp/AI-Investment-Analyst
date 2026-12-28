@@ -149,6 +149,7 @@ then click **Analyze**. On a phone, open the sidebar with the **»** button at t
             label=t("Lanjut ke Saham Saya untuk mengatur notifikasi", "Go to My Stocks to set up alerts"),
             icon="🔔",
         )
+    st.page_link("pages/kebijakan_privasi.py", label=t("Kebijakan Privasi", "Privacy Policy"), icon="🔒")
     st.stop()
 
 teks_kode, periode = st.session_state.analisis
