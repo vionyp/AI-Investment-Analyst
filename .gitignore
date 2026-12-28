@@ -10,3 +10,5 @@ models/*
 outputs/*
 !outputs/.gitkeep
 .streamlit/secrets.toml
+.neon
+.env.local

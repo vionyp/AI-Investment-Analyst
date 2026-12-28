@@ -1,5 +1,5 @@
 """
-Ringkasan berbahasa Indonesia dari angka yang sudah dihitung aplikasi.
+Ringkasan (Indonesia atau Inggris) dari angka yang sudah dihitung aplikasi.
 
 Model AI (OpenAI atau Google Gemini) hanya menarasikan angka, tidak menghitung atau
 memprediksi. Keduanya opsional: tanpa kunci API, atau kalau panggilannya gagal, dipakai
@@ -12,7 +12,10 @@ import logging
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from utils.bahasa import BAWAAN, t
 from utils.format_id import angka, persen, rupiah
+from utils.recommendation import label_rekomendasi
+from utils.trend_classifier import label_tren
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +44,7 @@ class SummaryContext:
     risk_score: float
     volatility_pct: float
     recommendation: str
+    bahasa: str = BAWAAN  # ikut menjadi kunci cache, supaya ringkasan dua bahasa tidak tertukar
 
 
 @dataclass
@@ -69,53 +73,93 @@ Volatilitas tahunan: {volatilitas}
 Rekomendasi dari rumus: {rekomendasi}
 """
 
+PROMPT_TEMPLATE_EN = """You are a careful stock analysis assistant. Using ONLY the data below, \
+write a short summary (3-5 sentences) in English that is easy for beginners to understand. \
+Do not invent numbers that are not in the data. Do not state future prices as certain. \
+Use careful language (for example "may", "suggests", "consider"). \
+Write one plain paragraph without a title or list.
+
+Stock code: {ticker}
+Current price: {harga}
+RSI (14): {rsi}
+MACD momentum: {macd}
+20-day average: {ma20}
+50-day average: {ma50}
+LSTM forecast for 7 trading days: {prediksi}
+Trend classification: {tren}
+Risk score (0-100, higher is riskier): {risiko}
+Annual volatility: {volatilitas}
+Recommendation from the formula: {rekomendasi}
+"""
+
 
 def build_prompt(ctx: SummaryContext) -> str:
-    return PROMPT_TEMPLATE.format(
+    return t(PROMPT_TEMPLATE, PROMPT_TEMPLATE_EN).format(
         ticker=ctx.ticker,
         harga=rupiah(ctx.current_price),
         rsi=angka(ctx.rsi, 1),
-        macd=ctx.macd_signal,
+        macd=t(ctx.macd_signal, {"naik": "up", "turun": "down"}[ctx.macd_signal]),
         ma20=rupiah(ctx.ma20),
         ma50=rupiah(ctx.ma50),
         prediksi=(
             persen(ctx.forecast_change_pct, tanda=True)
             if ctx.forecast_change_pct is not None
-            else "tidak dapat diandalkan untuk saham ini, jangan disebut sebagai sinyal"
+            else t(
+                "tidak dapat diandalkan untuk saham ini, jangan disebut sebagai sinyal",
+                "not reliable for this stock, do not mention it as a signal",
+            )
         ),
-        tren=ctx.trend,
+        tren=label_tren(ctx.trend),
         risiko=angka(ctx.risk_score, 0),
         volatilitas=persen(ctx.volatility_pct, 1),
-        rekomendasi=ctx.recommendation,
+        rekomendasi=label_rekomendasi(ctx.recommendation),
     )
 
 
 def template_summary(ctx: SummaryContext) -> str:
     """Ringkasan tanpa AI: selalu sama untuk angka yang sama."""
-    posisi = "di atas" if ctx.current_price > ctx.ma50 else "di bawah"
+    posisi = t("di atas", "above") if ctx.current_price > ctx.ma50 else t("di bawah", "below")
     if ctx.rsi >= 70:
-        rsi = "menandakan jenuh beli"
+        rsi = t("menandakan jenuh beli", "suggests it is overbought")
     elif ctx.rsi <= 30:
-        rsi = "menandakan jenuh jual"
+        rsi = t("menandakan jenuh jual", "suggests it is oversold")
     else:
-        rsi = "masih di rentang netral"
+        rsi = t("masih di rentang netral", "is in the neutral range")
 
     kalimat = [
-        f"Harga {ctx.ticker} saat ini {rupiah(ctx.current_price)}, {posisi} rata-rata 50 harinya, "
-        f"dan RSI {angka(ctx.rsi, 1)} {rsi}.",
-        f"Model tren memperkirakan arah {ctx.trend.lower()} untuk 5 hari bursa ke depan.",
+        t(
+            f"Harga {ctx.ticker} saat ini {rupiah(ctx.current_price)}, {posisi} rata-rata 50 harinya, "
+            f"dan RSI {angka(ctx.rsi, 1)} {rsi}.",
+            f"{ctx.ticker} currently trades at {rupiah(ctx.current_price)}, {posisi} its 50-day average, "
+            f"and its RSI of {angka(ctx.rsi, 1)} {rsi}.",
+        ),
+        t(
+            f"Model tren memperkirakan arah {label_tren(ctx.trend).lower()} untuk 5 hari bursa ke depan.",
+            f"The trend model expects the direction to be {label_tren(ctx.trend).lower()} over the next 5 trading days.",
+        ),
     ]
     if ctx.forecast_change_pct is not None:
-        arah = "naik" if ctx.forecast_change_pct >= 0 else "turun"
+        arah = t("naik", "rise") if ctx.forecast_change_pct >= 0 else t("turun", "fall")
+        besar = persen(abs(ctx.forecast_change_pct), 1)
         kalimat.append(
-            f"Prediksi LSTM mengindikasikan harga mungkin {arah} sekitar "
-            f"{persen(abs(ctx.forecast_change_pct), 1)} dalam 7 hari bursa."
+            t(
+                f"Prediksi LSTM mengindikasikan harga mungkin {arah} sekitar {besar} dalam 7 hari bursa.",
+                f"The LSTM forecast suggests the price may {arah} by about {besar} within 7 trading days.",
+            )
         )
     kalimat += [
-        f"Volatilitas tahunannya sekitar {persen(ctx.volatility_pct, 1)}, dengan skor risiko "
-        f"{angka(ctx.risk_score, 0)} dari 100.",
-        f"Secara keseluruhan, sinyal-sinyal ini mengarah ke {ctx.recommendation}. Pertimbangkan juga "
-        "tujuan, jangka waktu, dan toleransi risikomu sendiri.",
+        t(
+            f"Volatilitas tahunannya sekitar {persen(ctx.volatility_pct, 1)}, dengan skor risiko "
+            f"{angka(ctx.risk_score, 0)} dari 100.",
+            f"Its annual volatility is about {persen(ctx.volatility_pct, 1)}, with a risk score of "
+            f"{angka(ctx.risk_score, 0)} out of 100.",
+        ),
+        t(
+            f"Secara keseluruhan, sinyal-sinyal ini mengarah ke {label_rekomendasi(ctx.recommendation)}. "
+            "Pertimbangkan juga tujuan, jangka waktu, dan toleransi risikomu sendiri.",
+            f"Overall, these signals point to {label_rekomendasi(ctx.recommendation)}. Also consider your own "
+            "goals, time horizon, and risk tolerance.",
+        ),
     ]
     return " ".join(kalimat)
 

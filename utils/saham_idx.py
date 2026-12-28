@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from utils.bahasa import t
+
 AKHIRAN_YAHOO = ".JK"
 
 # Saham populer untuk kotak pilih, bukan daftar resmi LQ45 (isi LQ45 berubah berkala).
@@ -82,6 +84,11 @@ SEKTOR: dict[str, str] = {
 }
 
 
+def nama_sektor(sektor: str | None) -> str | None:
+    """Nama sektor dari Yahoo (bahasa Inggris) dalam bahasa yang dipilih. None kalau tidak dikenal."""
+    return t(SEKTOR[sektor], sektor) if sektor in SEKTOR else None
+
+
 def label_saham(kode: str) -> str:
     """'BBCA' -> 'BBCA · Bank Central Asia'. Teks lain dikembalikan apa adanya."""
     return f"{kode} · {SAHAM_POPULER[kode]}" if kode in SAHAM_POPULER else str(kode)
@@ -96,9 +103,16 @@ def normalisasi_kode(teks: str | None) -> str:
     """
     kode = (teks or "").split("·")[0].strip().upper().removesuffix(AKHIRAN_YAHOO)
     if not kode:
-        raise ValueError("Ketik atau pilih kode saham dulu, misalnya BBCA.")
+        raise ValueError(
+            t("Ketik atau pilih kode saham dulu, misalnya BBCA.", "Type or pick a stock code first, for example BBCA.")
+        )
     if not re.fullmatch(r"[A-Z]{4}", kode):
-        raise ValueError(f"“{kode[:20]}” bukan kode saham BEI. Kode saham terdiri dari 4 huruf, misalnya BBCA.")
+        raise ValueError(
+            t(
+                f"“{kode[:20]}” bukan kode saham BEI. Kode saham terdiri dari 4 huruf, misalnya BBCA.",
+                f"“{kode[:20]}” is not an IDX stock code. Stock codes have 4 letters, for example BBCA.",
+            )
+        )
     return kode
 
 

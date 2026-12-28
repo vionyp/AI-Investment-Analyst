@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from email.message import EmailMessage
 
+from utils.bahasa import atur_bahasa, t
 from utils.database import DatabaseGagal, buka_database, catat_terkirim, penerima_email
 from utils.sinyal import Sinyal, ambil_penutupan, cek_sinyal
 
@@ -44,11 +45,14 @@ def pilih_baru(aktif: list[Sinyal], terkirim: dict[str, str], hari: date) -> tup
 
 def buat_surat(judul: str, isi: str, pengirim: str, tujuan: str, tautan_berhenti: str | None = None) -> EmailMessage:
     surat = EmailMessage()
-    surat["Subject"], surat["From"], surat["To"] = judul, f"Analis Saham Indonesia <{pengirim}>", tujuan
-    isi += "\n\nData Yahoo Finance bisa terlambat. Bukan nasihat investasi."
+    surat["Subject"], surat["From"], surat["To"] = judul, f"{t('Analis Saham Indonesia', 'Indonesian Stock Analyst')} <{pengirim}>", tujuan
+    isi += "\n\n" + t(
+        "Data Yahoo Finance bisa terlambat. Bukan nasihat investasi.",
+        "Yahoo Finance data may be delayed. Not financial advice.",
+    )
     if tautan_berhenti:
         surat["List-Unsubscribe"] = f"<{tautan_berhenti}>"
-        isi += f"\n\nBerhenti menerima email ini: {tautan_berhenti}"
+        isi += "\n\n" + t("Berhenti menerima email ini", "Stop receiving these emails") + f": {tautan_berhenti}"
     surat.set_content(isi)
     return surat
 
@@ -82,6 +86,7 @@ def jalankan(tes: bool) -> int:
 
     antrean = []
     for akun in daftar_akun:
+        atur_bahasa(akun.bahasa)  # pesannya ditulis di cek_sinyal
         aktif = [
             x for s in akun.daftar if harga[s.kode] is not None for x in cek_sinyal(s, harga[s.kode]) if x.utama
         ]
@@ -95,10 +100,12 @@ def jalankan(tes: bool) -> int:
     if antrean:
         with server_email(pengirim, sandi) as server:
             for akun, baru, catatan in antrean:
+                atur_bahasa(akun.bahasa)
+                judul = t("Notifikasi harga saham", "Stock price alert")
                 tautan = f"{situs.rstrip('/')}/saham_saya?berhenti={akun.kode_berhenti}"
                 isi = "\n\n".join(s.pesan for s in baru)
                 try:
-                    server.send_message(buat_surat("Notifikasi harga saham", isi, pengirim, akun.email, tautan))
+                    server.send_message(buat_surat(judul, isi, pengirim, akun.email, tautan))
                 except (smtplib.SMTPRecipientsRefused, smtplib.SMTPDataError):
                     gagal += 1  # satu alamat bermasalah tidak menghentikan yang lain
                     continue

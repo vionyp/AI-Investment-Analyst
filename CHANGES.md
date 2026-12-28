@@ -29,7 +29,7 @@ dibuat berdasarkan tebakan paling aman (lihat "Asumsi").
 - Khusus saham BEI: kotak pilih 56 saham populer, dan kode lain tetap bisa diketik.
 - Seluruh tampilan, pesan, alasan, template, dan prompt AI berbahasa Indonesia.
 - Halaman Bitcoin, disclaimer di kedua halaman, `jalankan.bat`, versi paket terkunci, dan konfigurasi Streamlit.
-- 37 tes otomatis di `tests/`.
+- 42 tes otomatis di `tests/`.
 
 ## Notifikasi harga (27 Desember 2026)
 
@@ -54,6 +54,12 @@ dibuat berdasarkan tebakan paling aman (lihat "Asumsi").
 - WhatsApp tidak dipakai karena jalur resminya butuh akun bisnis dan pesannya bisa berbayar.
 - Diuji di Chrome dengan Postgres 16 dan penyedia login tiruan di komputer sendiri. **Belum diuji** dengan login Google
   asli, Neon, Gmail, atau GitHub Actions.
+
+## Pilihan bahasa (28 Desember 2026)
+
+- Menu samping punya pilihan Indonesia (bawaan) dan English. Format angka dan tanggal ikut berubah.
+- Pilihannya diingat di browser, dan di akun kalau login. Email memakai bahasa pilihan penggunanya.
+- Teksnya ditulis berpasangan, `t("Harga", "Price")`, di `utils/bahasa.py`.
 
 ## LSTM: waktu dan memori
 

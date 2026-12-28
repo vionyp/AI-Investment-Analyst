@@ -3,6 +3,7 @@ Tes tanpa internet. Jalankan dari folder proyek:
     python -m unittest discover tests
 """
 
+import re
 import smtplib
 import sys
 import tempfile
@@ -21,6 +22,7 @@ sys.path.insert(0, str(AKAR))
 import cek_harga
 from utils import ai_summary
 from utils.akun import Pengguna
+from utils.bahasa import atur_bahasa
 from utils.ai_summary import SummaryContext, build_prompt, generate_ai_summary
 from utils import database as db
 from utils.data_loader import CompanyProfile, DataLoader, DataTidakDitemukan, GagalMengambilData
@@ -223,6 +225,14 @@ class DatabaseTests(DenganDatabase):
         db.catat_terkirim(self.mesin, akun, {"BBCA:target_beli": "2026-01-01"})
         self.assertEqual(self.akun().terkirim, {})
 
+    def test_tabel_lama_ditambah_bahasa(self):
+        with self.mesin.begin() as koneksi:
+            koneksi.execute(db.text("DROP TABLE pengguna"))
+            koneksi.execute(db.text(db.TABEL.replace("UNIQUE,", "UNIQUE").replace("bahasa TEXT NOT NULL DEFAULT 'id'", "")))
+        for _ in range(2):
+            db.buka_database(str(self.mesin.url)).dispose()
+        self.assertEqual(self.isi().bahasa, "id")
+
     def test_database_mati(self):
         with self.assertLogs("utils.database", "WARNING") as log, self.assertRaises(db.DatabaseGagal):
             db.buka_database("sqlite:////folder/rahasia/tidak/ada.db")
@@ -263,6 +273,17 @@ class EmailTests(DenganDatabase):
         self.assertEqual((server.send_message.call_count, set(surat)), (2, {"1@contoh.id", "4@contoh.id"}))
         self.assertIn(f"https://s.id/saham_saya?berhenti={akun.kode_berhenti}", surat["4@contoh.id"]["List-Unsubscribe"])
         self.assertIn("target jualmu", surat["4@contoh.id"].get_content())
+
+    def test_bahasa_surat(self):
+        self.isi("1")
+        self.isi("2")
+        db.simpan_bahasa(self.mesin, "1", "en")
+        server = MagicMock()
+        self.cek(server)
+        en, id = (s.args[0] for s in server.send_message.call_args_list)
+        self.assertEqual((en["Subject"], id["Subject"]), ("Stock price alert", "Notifikasi harga saham"))
+        self.assertIn("buy target of Rp2,000", en.get_content())
+        self.assertIn("target belimu Rp2.000", id.get_content())
 
     def test_gagal_dicoba_lagi(self):
         self.isi("1")
@@ -324,6 +345,15 @@ class LoginTests(DenganDatabase):
         self.assertEqual([s.kode for s in self.akun().daftar], ["BBCA"])
         self.assertEqual(app.session_state["daftar_saham"], [])
 
+    def test_bahasa_ikut_akun(self):
+        self.isi()
+        app = self.buka()
+        app.selectbox(key="pilih_bahasa").set_value("en").run()
+        self.assertEqual(app.title[0].value, "🔔 My Stocks")
+        self.assertEqual(self.akun().bahasa, "en")
+        # Perangkat lain yang belum pernah memilih bahasa mengikuti akunnya.
+        self.assertEqual(self.buka().title[0].value, "🔔 My Stocks")
+
     def test_pindahkan_dari_browser(self):
         app = self.buka()
         app.session_state["daftar_saham"] = [SahamSaya("TLKM", 3000.0)]
@@ -353,7 +383,7 @@ class LoginTests(DenganDatabase):
     def test_database_mati(self):
         app = self.buka(mati=True)
         self.assertTrue(any("tidak bisa dimuat" in e.value for e in app.error))
-        self.assertFalse(app.selectbox)
+        self.assertNotIn("kode_pantau", [s.key for s in app.selectbox])
 
 
 class RingkasanTests(unittest.TestCase):
@@ -441,6 +471,42 @@ class HalamanTests(unittest.TestCase):
         for tab in ("Prediksi Harga", "Arah Tren", "Ringkasan AI", "Rekomendasi", "Simulasi Investasi"):
             with self.subTest(tab=tab):
                 self.buka("BBCA", riwayat_palsu(40), tab=tab)
+
+    def test_bahasa_inggris(self):
+        indonesia = re.compile(r"\b(yang|tidak|harga|saham|untuk|dari|dan|belum|bisa|ini|hari|nilai|makin|pilih)\b", re.I)
+
+        def periksa(app):
+            self.assertFalse(app.exception, app.exception)
+            jenis = ("title", "subheader", "markdown", "caption", "info", "warning", "error", "success", "metric", "button")
+            for e in (e for j in jenis for e in getattr(app, j)):
+                self.assertNotRegex(f"{getattr(e, 'label', '')} {getattr(e, 'value', '')}", indonesia)
+
+        self.addCleanup(atur_bahasa, None)
+        app = self.buka("BBCA", riwayat_palsu(), tab="Arah Tren")
+        with patch("utils.prediksi.latih_dan_prediksi", side_effect=PrediksiGagal("x")):
+            app.selectbox(key="pilih_bahasa").set_value("en").run()
+            atur_bahasa("en")  # AppTest membaca label pilihan di thread tes ini
+            self.assertEqual(app.selectbox(key="periode_saham_en").value, "2y")
+            self.assertEqual(app.session_state["tab_saham"], "Trend Direction")  # tetap di tab yang sama
+            self.assertEqual({m.label: m.value for m in app.metric}["Price"], "Rp5,950")
+            for tab in ("Price Chart", "Technical Indicators", "Price Forecast", "Risk Analysis", "AI Summary",
+                        "Recommendation", "Investment Simulation"):
+                app.session_state["tab_saham"] = tab
+                periksa(app.run())
+            for halaman in ("pages/bitcoin.py", "pages/saham_saya.py"):
+                app.session_state["daftar_saham"] = [SahamSaya("BBCA", 5000.0, 99999.0)]
+                periksa(app.switch_page(halaman).run())
+            self.assertEqual(app.title[0].value, "🔔 My Stocks")
+
+    def test_tautan_bahasa(self):
+        self.addCleanup(atur_bahasa, None)
+        app = aplikasi()
+        app.query_params["lang"] = "en"
+        self.assertIn("Indonesian Stock Analyst", app.run().title[0].value)
+        atur_bahasa("en")
+        app.selectbox(key="pilih_bahasa").set_value("id").run()
+        self.assertIn("Analis Saham Indonesia", app.title[0].value)
+        self.assertNotIn("lang", app.query_params)
 
     def test_bitcoin(self):
         self.buka(kode=None, harga=riwayat_palsu())

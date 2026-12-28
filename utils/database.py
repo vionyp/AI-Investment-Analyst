@@ -14,9 +14,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from sqlalchemy import Connection, Engine, create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from utils.bahasa import BAWAAN, bahasa
 from utils.sinyal import SahamSaya, dari_json, ke_json
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,8 @@ CREATE TABLE IF NOT EXISTS pengguna (
     email_aktif BOOLEAN NOT NULL DEFAULT FALSE,
     daftar TEXT NOT NULL DEFAULT '[]',
     terkirim TEXT NOT NULL DEFAULT '{}',
-    kode_berhenti TEXT NOT NULL UNIQUE
+    kode_berhenti TEXT NOT NULL UNIQUE,
+    bahasa TEXT NOT NULL DEFAULT 'id'
 )
 """
 
@@ -45,7 +47,8 @@ class Akun:
     daftar: list[SahamSaya] = field(default_factory=list)
     # Sinyal yang sudah dikirim lewat email: {"BBCA:untung": "2026-12-28"}.
     terkirim: dict[str, str] = field(default_factory=dict)
-    kode_berhenti: str = ""
+    kode_berhenti: str = ""  # kosong kalau akunnya belum tersimpan
+    bahasa: str = BAWAAN  # bahasa situs dan email
 
 
 @contextmanager
@@ -73,13 +76,15 @@ def buka_database(url: str) -> Engine:
         raise DatabaseGagal(type(error).__name__) from None
     with _transaksi(mesin) as koneksi:
         koneksi.execute(text(TABEL))
+        if "bahasa" not in {kolom["name"] for kolom in inspect(koneksi).get_columns("pengguna")}:
+            koneksi.execute(text("ALTER TABLE pengguna ADD COLUMN bahasa TEXT NOT NULL DEFAULT 'id'"))
     return mesin
 
 
 def _akun(baris) -> Akun:
     return Akun(
         baris.id, baris.email, bool(baris.email_aktif), dari_json(baris.daftar), json.loads(baris.terkirim),
-        baris.kode_berhenti,
+        baris.kode_berhenti, baris.bahasa,
     )
 
 
@@ -91,10 +96,10 @@ def _baca(koneksi: Connection, id: str) -> Akun | None:
 def _pastikan_ada(koneksi: Connection, id: str, email: str) -> Akun:
     koneksi.execute(
         text(
-            "INSERT INTO pengguna (id, email, kode_berhenti) VALUES (:id, :email, :kode) "
+            "INSERT INTO pengguna (id, email, kode_berhenti, bahasa) VALUES (:id, :email, :kode, :bahasa) "
             "ON CONFLICT (id) DO UPDATE SET email = excluded.email"
         ),
-        {"id": id, "email": email, "kode": secrets.token_urlsafe(24)},
+        {"id": id, "email": email, "kode": secrets.token_urlsafe(24), "bahasa": bahasa()},
     )
     return _baca(koneksi, id)
 
@@ -130,6 +135,11 @@ def atur_email(mesin: Engine, id: str, email: str, aktif: bool) -> Akun:
         _pastikan_ada(koneksi, id, email)
         koneksi.execute(text("UPDATE pengguna SET email_aktif = :aktif WHERE id = :id"), {"aktif": aktif, "id": id})
         return _baca(koneksi, id)
+
+
+def simpan_bahasa(mesin: Engine, id: str, kode: str) -> None:
+    with _transaksi(mesin) as koneksi:
+        koneksi.execute(text("UPDATE pengguna SET bahasa = :kode WHERE id = :id"), {"kode": kode, "id": id})
 
 
 def berhenti_email(mesin: Engine, kode: str) -> bool:

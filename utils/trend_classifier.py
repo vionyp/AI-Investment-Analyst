@@ -19,9 +19,15 @@ import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import train_test_split
 
+from utils.bahasa import t
 from utils.indicators import compute_rsi, compute_macd, add_moving_averages
 
 TREND_LABELS = {0: "Turun", 1: "Mendatar", 2: "Naik"}
+
+
+def label_tren(trend: str) -> str:
+    """The label in the display language. TrendResult always holds the Indonesian one."""
+    return t(trend, {"Turun": "Down", "Mendatar": "Sideways", "Naik": "Up"}[trend])
 
 
 @dataclass

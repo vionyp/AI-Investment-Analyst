@@ -15,6 +15,7 @@ from datetime import date
 
 import pandas as pd
 
+from utils.bahasa import t
 from utils.format_id import tanggal
 
 # The first price may be this many days after the chosen date (the Lebaran break is about 11).
@@ -53,14 +54,21 @@ def _nearest_trading_price(history: pd.DataFrame, target_date: date) -> tuple[pd
 
     if len(valid_dates) == 0:
         raise ValueError(
-            f"Belum ada data harga pada atau setelah {tanggal(target_date)}. Pilih tanggal yang lebih awal."
+            t(
+                f"Belum ada data harga pada atau setelah {tanggal(target_date)}. Pilih tanggal yang lebih awal.",
+                f"There is no price data on or after {tanggal(target_date)} yet. Pick an earlier date.",
+            )
         )
 
     actual_date = valid_dates[0]
     if (actual_date - target_ts).days > MAX_GAP_DAYS:
         raise ValueError(
-            f"Data harga baru tersedia mulai {tanggal(actual_date)}, jadi pembelian pada "
-            f"{tanggal(target_date)} tidak bisa disimulasikan."
+            t(
+                f"Data harga baru tersedia mulai {tanggal(actual_date)}, jadi pembelian pada "
+                f"{tanggal(target_date)} tidak bisa disimulasikan.",
+                f"Price data only starts on {tanggal(actual_date)}, so a purchase on "
+                f"{tanggal(target_date)} cannot be simulated.",
+            )
         )
     return actual_date, float(history.loc[actual_date, "Close"])
 
@@ -84,7 +92,7 @@ def simulate_investment(
         A PortfolioResult summarizing the outcome.
     """
     if investment_amount <= 0:
-        raise ValueError("Jumlah investasi harus lebih dari nol.")
+        raise ValueError(t("Jumlah investasi harus lebih dari nol.", "The investment amount must be more than zero."))
 
     actual_date, purchase_price = _nearest_trading_price(history, purchase_date)
     current_price = float(history["Close"].iloc[-1])
@@ -117,17 +125,17 @@ def compare_scenarios(results: list[PortfolioResult]) -> pd.DataFrame:
     """
     rows = [
         {
-            "Kode": r.ticker,
-            "Tanggal Beli": r.purchase_date,
-            "Modal (Rp)": r.investment_amount,
-            "Lembar Saham": r.shares_purchased,
-            "Harga Beli (Rp)": r.purchase_price,
-            "Harga Sekarang (Rp)": r.current_price,
-            "Nilai Sekarang (Rp)": r.current_value,
-            "Untung/Rugi (Rp)": r.profit_loss,
-            "Imbal Hasil (%)": r.return_pct,
+            t("Kode", "Code"): r.ticker,
+            t("Tanggal Beli", "Purchase Date"): r.purchase_date,
+            t("Modal (Rp)", "Invested (Rp)"): r.investment_amount,
+            t("Lembar Saham", "Shares"): r.shares_purchased,
+            t("Harga Beli (Rp)", "Purchase Price (Rp)"): r.purchase_price,
+            t("Harga Sekarang (Rp)", "Current Price (Rp)"): r.current_price,
+            t("Nilai Sekarang (Rp)", "Current Value (Rp)"): r.current_value,
+            t("Untung/Rugi (Rp)", "Profit/Loss (Rp)"): r.profit_loss,
+            t("Imbal Hasil (%)", "Return (%)"): r.return_pct,
         }
         for r in results
     ]
-    df = pd.DataFrame(rows).sort_values("Imbal Hasil (%)", ascending=False).reset_index(drop=True)
+    df = pd.DataFrame(rows).sort_values(t("Imbal Hasil (%)", "Return (%)"), ascending=False).reset_index(drop=True)
     return df

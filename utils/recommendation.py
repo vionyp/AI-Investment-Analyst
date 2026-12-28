@@ -9,12 +9,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from utils.bahasa import t
 from utils.format_id import angka, persen
 from utils.risk import RiskMetrics
-from utils.trend_classifier import TrendResult
+from utils.trend_classifier import TrendResult, label_tren
 
 # Skor terbesar yang mungkin: RSI 15 + MACD 10 + LSTM 25 + tren 25.
 SKOR_MAKSIMAL = 75
+
+
+def label_rekomendasi(action: str) -> str:
+    """Tulisan rekomendasi dalam bahasa yang dipilih. `Recommendation.action` selalu berbahasa Indonesia."""
+    return t(action, {"BELI": "BUY", "TAHAN": "HOLD", "JUAL": "SELL"}[action])
 
 
 @dataclass
@@ -29,19 +35,25 @@ class Recommendation:
 def _score_from_rsi(rsi_value: float) -> tuple[float, str]:
     """Jenuh jual mendukung beli, jenuh beli mendukung jual."""
     if rsi_value >= 70:
-        return -15.0, f"RSI {angka(rsi_value, 1)}: kondisi jenuh beli (overbought)."
+        return -15.0, f"RSI {angka(rsi_value, 1)}: " + t("kondisi jenuh beli (overbought).", "overbought.")
     if rsi_value <= 30:
-        return 15.0, f"RSI {angka(rsi_value, 1)}: kondisi jenuh jual (oversold)."
-    return 0.0, f"RSI {angka(rsi_value, 1)}: masih di rentang netral."
+        return 15.0, f"RSI {angka(rsi_value, 1)}: " + t("kondisi jenuh jual (oversold).", "oversold.")
+    return 0.0, f"RSI {angka(rsi_value, 1)}: " + t("masih di rentang netral.", "in the neutral range.")
 
 
 def _score_from_macd(macd_hist_last: float) -> tuple[float, str]:
     """Tanda histogram MACD sebagai sinyal momentum."""
     if macd_hist_last > 0:
-        return 10.0, "Histogram MACD positif: momentum cenderung naik."
+        return 10.0, t(
+            "Histogram MACD positif: momentum cenderung naik.", "Positive MACD histogram: momentum is leaning up."
+        )
     if macd_hist_last < 0:
-        return -10.0, "Histogram MACD negatif: momentum cenderung turun."
-    return 0.0, "Histogram MACD mendekati nol: momentum belum jelas."
+        return -10.0, t(
+            "Histogram MACD negatif: momentum cenderung turun.", "Negative MACD histogram: momentum is leaning down."
+        )
+    return 0.0, t(
+        "Histogram MACD mendekati nol: momentum belum jelas.", "MACD histogram near zero: momentum is unclear."
+    )
 
 
 def _score_from_forecast(
@@ -54,24 +66,34 @@ def _score_from_forecast(
     modelnya belum terbukti bisa memprediksi, jadi bobotnya nol.
     """
     if forecast_last is None:
-        return 0.0, "Prediksi LSTM tidak tersedia, jadi tidak dihitung."
+        return 0.0, t(
+            "Prediksi LSTM tidak tersedia, jadi tidak dihitung.", "The LSTM forecast is unavailable, so it is not counted."
+        )
     expected_return_pct = (forecast_last - current_price) / current_price * 100
-    arah = "naik" if expected_return_pct >= 0 else "turun"
+    arah = t("naik", "rise") if expected_return_pct >= 0 else t("turun", "fall")
     besar = persen(abs(expected_return_pct))
     if not beats_baseline:
-        return 0.0, (
+        return 0.0, t(
             f"LSTM memperkirakan harga {arah} {besar}, tetapi pada data uji hasilnya tidak lebih baik "
-            "dari tebakan “harga besok = harga hari ini”, jadi tidak dihitung."
+            "dari tebakan “harga besok = harga hari ini”, jadi tidak dihitung.",
+            f"The LSTM expects the price to {arah} {besar}, but on test data it did no better than guessing "
+            "“tomorrow's price = today's price”, so it is not counted.",
         )
     contribution = max(min(expected_return_pct * 4, 25), -25)
-    return contribution, f"LSTM memperkirakan harga {arah} {besar} dalam 7 hari bursa."
+    return contribution, t(
+        f"LSTM memperkirakan harga {arah} {besar} dalam 7 hari bursa.",
+        f"The LSTM expects the price to {arah} {besar} within 7 trading days.",
+    )
 
 
 def _score_from_trend(trend: TrendResult) -> tuple[float, str]:
     """Kontribusi model tren, dibobot dengan tingkat keyakinannya."""
     weight = 25.0 * trend.confidence
     yakin = persen(trend.confidence * 100, 0)
-    alasan = f"Model tren memperkirakan arah {trend.predicted_trend.lower()} (keyakinan {yakin})."
+    alasan = t(
+        f"Model tren memperkirakan arah {label_tren(trend.predicted_trend).lower()} (keyakinan {yakin}).",
+        f"The trend model expects the direction to be {label_tren(trend.predicted_trend).lower()} ({yakin} confidence).",
+    )
     if trend.predicted_trend == "Naik":
         return weight, alasan
     if trend.predicted_trend == "Turun":
@@ -85,10 +107,12 @@ def _risk_dampening(risk: RiskMetrics) -> tuple[float, str]:
     baik untuk BELI maupun JUAL.
     """
     factor = 1 - (min(max(risk.risk_score, 0), 100) / 100) * 0.5
-    efek = "meredam" if factor < 0.8 else "sedikit meredam"
-    return factor, (
+    efek = t("meredam", "dampens") if factor < 0.8 else t("sedikit meredam", "slightly dampens")
+    return factor, t(
         f"Skor risiko {angka(risk.risk_score, 0)}/100 {efek} kekuatan sinyal "
-        f"(skor dikali {persen(factor * 100, 0)})."
+        f"(skor dikali {persen(factor * 100, 0)}).",
+        f"The risk score of {angka(risk.risk_score, 0)}/100 {efek} the signal "
+        f"(score multiplied by {persen(factor * 100, 0)}).",
     )
 
 

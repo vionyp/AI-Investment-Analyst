@@ -1,9 +1,11 @@
-"""Grafik Plotly untuk semua halaman. Label dan angka berformat Indonesia."""
+"""Grafik Plotly untuk semua halaman. Label dan angka mengikuti bahasa yang dipilih."""
 
 from __future__ import annotations
 
 import pandas as pd
 import plotly.graph_objects as go
+
+from utils.bahasa import t
 
 # Tombol bawaan Plotly berbahasa Inggris, jadi disembunyikan.
 PLOTLY_CONFIG = {"displayModeBar": False}
@@ -15,7 +17,7 @@ def _rapikan(fig: go.Figure, judul: str, tinggi: int, simbol: str | None = None)
         title=judul,
         template="plotly_dark",
         height=tinggi,
-        separators=",.",  # koma desimal, titik ribuan
+        separators=t(",.", ".,"),  # tanda desimal, lalu tanda ribuan
         margin=dict(l=10, r=10, t=80, b=10),
         legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0),
         hovermode="x unified",
@@ -42,28 +44,28 @@ def candlestick_with_moving_averages(df_with_ma: pd.DataFrame, nama: str, simbol
             high=df_with_ma["High"],
             low=df_with_ma["Low"],
             close=df_with_ma["Close"],
-            name="Harga",
+            name=t("Harga", "Price"),
             # Teks hover bawaan candlestick berbahasa Inggris, jadi harga penutupan memakai garis di bawah.
             hoverinfo="skip",
         )
     )
-    fig.add_trace(_garis(x, df_with_ma["Close"], "Penutupan", "rgba(0,0,0,0)", showlegend=False))
+    fig.add_trace(_garis(x, df_with_ma["Close"], t("Penutupan", "Close"), "rgba(0,0,0,0)", showlegend=False))
     for kolom, warna in {"MA20": "#f39c12", "MA50": "#3498db", "MA200": "#9b59b6"}.items():
         fig.add_trace(_garis(x, df_with_ma[kolom], kolom, warna))
     fig.update_layout(xaxis_rangeslider_visible=False)
-    return _rapikan(fig, f"Harga {nama} dan Rata-rata Bergerak", 500, simbol)
+    return _rapikan(fig, t(f"Harga {nama} dan Rata-rata Bergerak", f"{nama} Price and Moving Averages"), 500, simbol)
 
 
 def rsi_chart(rsi: pd.Series) -> go.Figure:
     fig = go.Figure(_garis(rsi.index, rsi, "RSI", "#2ecc71"))
-    fig.add_hline(y=70, line_dash="dash", line_color="red", annotation_text="Jenuh beli")
-    fig.add_hline(y=30, line_dash="dash", line_color="#3498db", annotation_text="Jenuh jual")
+    fig.add_hline(y=70, line_dash="dash", line_color="red", annotation_text=t("Jenuh beli", "Overbought"))
+    fig.add_hline(y=30, line_dash="dash", line_color="#3498db", annotation_text=t("Jenuh jual", "Oversold"))
     return _rapikan(fig, "RSI (Relative Strength Index)", 300)
 
 
 def macd_chart(macd_df: pd.DataFrame) -> go.Figure:
     x = macd_df.index
-    fig = go.Figure([_garis(x, macd_df["MACD"], "MACD", "#3498db"), _garis(x, macd_df["Signal"], "Sinyal", "#e67e22")])
+    fig = go.Figure([_garis(x, macd_df["MACD"], "MACD", "#3498db"), _garis(x, macd_df["Signal"], t("Sinyal", "Signal"), "#e67e22")])
     warna = ["#2ecc71" if v >= 0 else "#e74c3c" for v in macd_df["Histogram"]]
     fig.add_trace(go.Bar(x=x, y=macd_df["Histogram"], name="Histogram", marker_color=warna))
     return _rapikan(fig, "MACD", 300)
@@ -73,10 +75,13 @@ def bollinger_chart(close: pd.Series, bands: pd.DataFrame, simbol: str = "Rp") -
     x = bands.index
     fig = go.Figure(
         [
-            _garis(x, bands["Upper"], "Pita atas", "#7f8c8d", 1),
-            _garis(x, bands["Lower"], "Pita bawah", "#7f8c8d", 1, fill="tonexty", fillcolor="rgba(127,140,141,0.15)"),
-            _garis(x, bands["Middle"], "Tengah (MA20)", "#f1c40f"),
-            _garis(close.index, close, "Penutupan", "#ecf0f1"),
+            _garis(x, bands["Upper"], t("Pita atas", "Upper band"), "#7f8c8d", 1),
+            _garis(
+                x, bands["Lower"], t("Pita bawah", "Lower band"), "#7f8c8d", 1,
+                fill="tonexty", fillcolor="rgba(127,140,141,0.15)",
+            ),
+            _garis(x, bands["Middle"], t("Tengah (MA20)", "Middle (MA20)"), "#f1c40f"),
+            _garis(close.index, close, t("Penutupan", "Close"), "#ecf0f1"),
         ]
     )
     return _rapikan(fig, "Bollinger Bands", 350, simbol)
@@ -84,30 +89,30 @@ def bollinger_chart(close: pd.Series, bands: pd.DataFrame, simbol: str = "Rp") -
 
 def atr_chart(atr: pd.Series, simbol: str = "Rp") -> go.Figure:
     fig = go.Figure(_garis(atr.index, atr, "ATR", "#e74c3c"))
-    return _rapikan(fig, "ATR (rata-rata rentang gerak harian)", 350, simbol)
+    return _rapikan(fig, t("ATR (rata-rata rentang gerak harian)", "ATR (average daily range)"), 350, simbol)
 
 
 def forecast_chart(history: pd.Series, forecast, nama: str) -> go.Figure:
     """Harga terakhir dan prediksi LSTM (`ForecastResult`) dengan rentang 90%."""
     x = list(forecast.forecast_dates)
-    fig = go.Figure(_garis(history.index, history, "Harga asli", "#3498db"))
+    fig = go.Figure(_garis(history.index, history, t("Harga asli", "Actual price"), "#3498db"))
     fig.add_trace(
         go.Scatter(
             x=x,
             y=forecast.forecast_values,
             mode="lines+markers",
-            name="Prediksi",
+            name=t("Prediksi", "Forecast"),
             line=dict(color="#f39c12", dash="dash"),
         )
     )
-    fig.add_trace(_garis(x, forecast.upper_band, "Batas atas 90%", "rgba(243,156,18,0.4)", 1))
+    fig.add_trace(_garis(x, forecast.upper_band, t("Batas atas 90%", "90% upper bound"), "rgba(243,156,18,0.4)", 1))
     fig.add_trace(
         _garis(
-            x, forecast.lower_band, "Batas bawah 90%", "rgba(243,156,18,0.4)", 1,
+            x, forecast.lower_band, t("Batas bawah 90%", "90% lower bound"), "rgba(243,156,18,0.4)", 1,
             fill="tonexty", fillcolor="rgba(243,156,18,0.2)",
         )
     )
-    return _rapikan(fig, f"Prediksi Harga {nama} 7 Hari Bursa", 450, "Rp")
+    return _rapikan(fig, t(f"Prediksi Harga {nama} 7 Hari Bursa", f"{nama} 7-Trading-Day Price Forecast"), 450, "Rp")
 
 
 def percent_bar_chart(values: dict[str, float], judul: str) -> go.Figure:

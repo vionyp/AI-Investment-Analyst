@@ -1,20 +1,51 @@
-# 📈 Analis Saham Indonesia
+# 📈 Pantau Saham: Indonesian Stock Analysis Web App
 
-Aplikasi web untuk melihat grafik, indikator teknikal, prediksi jangka pendek, risiko, dan
-simulasi investasi saham Bursa Efek Indonesia (BEI), ditambah satu halaman Bitcoin.
-Bisa dipakai tanpa login. Login Google hanya untuk menyimpan daftar saham dan menerima email.
+[Bahasa Indonesia](README.id.md)
 
-> **Bukan nasihat investasi.** Semua angka, prediksi, dan rekomendasi dihitung otomatis dari
-> data historis untuk tujuan edukasi, dan bisa salah.
+Pantau Saham helps beginners explore stocks on the Indonesia Stock Exchange, in Indonesian or English.
+It combines interactive charts, machine learning forecasts, risk analysis, and personal price alerts.
 
-![Halaman utama](images/beranda.png)
+> **Not financial advice.** All figures, forecasts, and recommendations are calculated automatically from
+> historical data for educational purposes, and can be wrong.
 
-## Menjalankan di komputer sendiri
+![Home page](images/beranda.png)
 
-**Windows, cara cepat:** pasang [Python 3.12](https://www.python.org/downloads/), lalu klik dua kali
-`jalankan.bat`. Pertama kali butuh internet, sekitar 5-10 menit, dan ruang sekitar 2 GB.
+## Features
 
-**Cara manual (Python 3.12 atau 3.13):**
+| Feature | What it does |
+|---|---|
+| Charts and indicators | Candlesticks, moving averages, RSI, MACD, Bollinger Bands, ATR |
+| Price forecast | LSTM forecast for the next 7 trading days, compared with a simple baseline |
+| Trend classification | Probability of the price going down, sideways, or up over 5 trading days |
+| Risk analysis | Volatility, maximum drawdown, Sharpe ratio, risk score |
+| Recommendation | Buy, hold, or sell, with the reasons behind it |
+| Investment simulation | "What if I had bought this stock back then?", plus stock comparison |
+| AI summary | Optional. Uses a template when no API key is set |
+| Watchlist | Personal buy and sell targets with in-app alerts |
+| Bitcoin | Bitcoin price in rupiah |
+| Two languages | Indonesian by default, English from the sidebar or with `?lang=en` in the link |
+
+![Price forecast](images/prediksi.png)
+![Recommendation](images/rekomendasi.png)
+
+## Tools
+
+| Area | Tools |
+|---|---|
+| Web app | Python, Streamlit |
+| Data | yfinance (Yahoo Finance), Pandas, NumPy |
+| Machine learning | TensorFlow (LSTM), scikit-learn (Random Forest) |
+| Charts | Plotly |
+| AI summary | Gemini or OpenAI API |
+| Login and database (optional) | Google login, PostgreSQL, SQLAlchemy |
+| Email alerts (optional) | GitHub Actions, Gmail SMTP |
+
+## Run it locally
+
+**Windows:** install [Python 3.12](https://www.python.org/downloads/), then double-click `jalankan.bat`.
+The first run needs internet, about 2 GB of space, and around 5-10 minutes.
+
+**Manual setup (Python 3.12 or 3.13):**
 
 ```bash
 python -m venv .venv
@@ -23,141 +54,54 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-## Cara pakai
+No API key or account is required. To enable AI summaries, copy `.env.example` to `.env` and fill in one key.
+Never commit `.env` or `secrets.toml`.
 
-1. Pilih saham di menu samping, atau ketik kodenya (`BBCA`, `bbca`, dan `BBCA.JK` sama saja).
-2. Pilih rentang data, lalu klik **Analisis**.
-3. Buka tab yang diinginkan. Prediksi Harga, Ringkasan AI, dan Rekomendasi perlu melatih model
-   dulu, jadi pertama kali dibuka butuh waktu lebih lama. Hasilnya disimpan 6 jam.
+Google login and email alerts stay off until the owner configures them. The steps are in the
+[Indonesian README](README.id.md#mengaktifkan-login-dan-email).
 
-| Tab | Isi |
-|---|---|
-| Grafik Harga | Candlestick dengan rata-rata 20, 50, dan 200 hari |
-| Indikator Teknikal | RSI, Bollinger Bands, MACD, ATR |
-| Prediksi Harga | Prediksi LSTM 7 hari bursa, dibandingkan dengan tebakan sederhana |
-| Arah Tren | Peluang Turun, Mendatar, atau Naik dalam 5 hari bursa |
-| Analisis Risiko | Volatilitas, penurunan terdalam, rasio Sharpe, skor risiko |
-| Ringkasan AI | Rangkuman dari model AI, atau template kalau AI tidak tersedia |
-| Rekomendasi | BELI, TAHAN, atau JUAL beserta alasannya |
-| Simulasi Investasi | "Kalau dulu beli", dan perbandingan beberapa saham |
+## How it works
 
-![Prediksi harga](images/prediksi.png)
-![Rekomendasi](images/rekomendasi.png)
-![Halaman Bitcoin](images/bitcoin.png)
+1. **Collect data.** Historical prices are downloaded from Yahoo Finance and cached.
+2. **Calculate indicators.** RSI, MACD, and others are computed from the price history.
+3. **Forecast the price.** A two-layer LSTM (64 and 32 units) learns from the previous 60 days of closing prices.
+   It is trained separately for each stock.
+4. **Test the forecast.** The LSTM is evaluated on data it has not seen and compared with a naive guess:
+   "tomorrow's price equals today's price".
+5. **Classify the trend.** A Random Forest predicts whether the price will rise more than 2%, fall more than 2%,
+   or stay in between.
+6. **Combine the signals.** A transparent formula produces a score from -75 to +75. The LSTM counts only if it
+   beats the naive guess.
 
-## Notifikasi harga
+## Challenges
 
-Buka halaman **Saham Saya**, isi kode saham, harga beli, dan target harga, lalu klik **Simpan**. Notifikasi
-muncul di semua halaman, dan dicek ulang tiap 5 menit selama situs terbuka.
+- **Stock prices are hard to predict.** The LSTM performed about as well as the naive guess. The app shows this
+  comparison and ignores forecasts that do not beat it.
+- **Memory usage.** Memory grew with every training run, from 528 MB to 672 MB after three runs. Training now runs in
+  a separate process, so the memory is released afterwards.
+- **Avoiding misleading labels.** The outcome of the last 5 days is not known yet, so those days are excluded from
+  trend training.
+- **Unreliable data.** Yahoo Finance can be delayed, incomplete, or unavailable, so the app shows clear messages
+  instead of crashing.
+- **Useful alerts.** A test on 56 stocks over 5 years showed that "outside the normal range" signals had little
+  predictive value. They are shown as information only, while alerts use the user's own prices.
 
-| Tanda | Artinya |
-|---|---|
-| 🟢 | Harga turun ke target belimu |
-| 🔴 | Harga naik ke target jualmu, atau naik 15% dari harga beli kalau target jual kosong |
-| 🟡 | Harga turun 7% dari harga beli |
-| 🔵 🟣 | Di luar kisaran normal 20 hari. Info statistik saja, tidak dikirim ke email |
+## What makes it stand out
 
-- **Tanpa login**: daftarnya disimpan di browser itu saja, dan notifikasi muncul selama situs terbuka.
-- **Login Google**: daftarnya disimpan di database dan bisa dibuka dari perangkat lain. Setelah **Nyalakan email**
-  diklik, notifikasi juga dikirim ke email akun itu walau situs ditutup.
+- **Honest about its predictions:** every forecast is compared with a simple baseline.
+- **Explainable:** each recommendation shows its score and reasons.
+- **Made for beginners in Indonesia:** Indonesian or English interface, rupiah formatting, and simple stock codes.
+- **Personal alerts:** based on the user's own purchase price and targets.
+- **No sign-up needed:** the analysis pages are open to everyone.
 
-Harga dicek sekitar tiap 15 menit pada jam bursa. Ini tidak real-time: data Yahoo dan jadwal GitHub bisa terlambat.
-Sinyal yang sama tidak dikirim berulang selama masih aktif. Setiap email punya tautan untuk berhenti, dan pengguna
-bisa menghapus akunnya sendiri.
+## Limitations
 
-## Mengaktifkan login dan email
+- The recommendations have not been tested against real investment results.
+- The models only see prices, not news or financial reports.
+- LSTM results can change slightly each time the model is retrained.
 
-Hanya untuk pemilik aplikasi. Tanpa langkah ini situs tetap jalan, tapi tombol login tidak muncul.
-Kerjakan setelah aplikasi terpasang di Streamlit Cloud, karena alamatnya dibutuhkan. Semua layanannya punya paket gratis.
-
-**1. Database (Neon)**
-
-Buat proyek di [neon.com](https://neon.com), lalu salin **connection string**-nya (berawalan `postgresql://`).
-Tabelnya dibuat otomatis.
-
-**2. Login Google**
-
-1. Di [Google Auth Platform](https://console.cloud.google.com/auth/overview), buat proyek dan isi nama aplikasi serta
-   email. Pilih audiens **External**.
-2. Di **Clients**, buat client jenis **Web application** dengan dua *Authorized redirect URI*:
-   - `https://NAMA-APLIKASI.streamlit.app/oauth2callback`
-   - `http://localhost:8501/oauth2callback` (untuk mencoba di komputer sendiri)
-3. Di **Audience**, klik **Publish app** supaya semua orang bisa login.
-
-**3. Secrets di Streamlit Cloud**
-
-Isi di **Settings > Secrets**. `cookie_secret` adalah teks acak buatan sendiri, minimal 32 karakter.
-
-```toml
-DATABASE_URL = "postgresql://..."
-
-[auth]
-redirect_uri = "https://NAMA-APLIKASI.streamlit.app/oauth2callback"
-cookie_secret = "..."
-client_id = "..."
-client_secret = "..."
-server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
-```
-
-**4. Email (GitHub Actions)**
-
-1. Di akun Gmail pengirim, aktifkan Verifikasi 2 Langkah, lalu buat **sandi aplikasi** di
-   <https://myaccount.google.com/apppasswords>. Sebaiknya pakai Gmail khusus, karena alamatnya terlihat oleh penerima.
-2. Di GitHub, buka **Settings > Secrets and variables > Actions**, lalu buat secret berikut:
-   - `DATABASE_URL`: sama dengan langkah 1
-   - `EMAIL_PENGIRIM`: alamat Gmail pengirim
-   - `EMAIL_SANDI`: sandi aplikasi, bukan sandi akun
-   - `ALAMAT_SITUS`: misalnya `https://NAMA-APLIKASI.streamlit.app`
-3. Buka **Actions > Cek harga saham > Run workflow**. Email tes dikirim ke alamat pengirim saja.
-
-Gmail membatasi jumlah email per hari (sekitar 500). Di repositori publik, GitHub mematikan jadwal setelah 60 hari
-tanpa aktivitas, dan bisa diaktifkan lagi dari tab Actions.
-
-## Kunci API (opsional)
-
-Tanpa kunci, tab Ringkasan AI memakai template dan halaman menyebutkannya. Untuk memakai AI, isi
-salah satu: `GEMINI_API_KEY` atau `OPENAI_API_KEY`.
-
-- Lokal: salin `.env.example` menjadi `.env`, lalu isi.
-- Streamlit Cloud: isi di **Settings > Secrets**, contohnya di `.streamlit/secrets.toml.example`.
-
-Jangan pernah commit `.env` atau `secrets.toml`. Di aplikasi publik, semua pengunjung memakai kuota
-kunci milikmu, jadi pasang batas biaya di akun penyedianya.
-
-## Memasang di Streamlit Community Cloud
-
-1. Push repositori ini ke GitHub.
-2. Di [share.streamlit.io](https://share.streamlit.io), buat aplikasi baru dari repositori ini
-   dengan berkas utama `app.py`.
-3. Di **Advanced settings**, pilih **Python 3.12**.
-4. Pastikan aplikasinya diatur publik supaya bisa dibuka siapa saja.
-5. Untuk login dan email, lanjut ke "Mengaktifkan login dan email".
-
-Aplikasi yang lama tidak dibuka akan "tidur" dan perlu dibangunkan pengunjung berikutnya.
-
-## Cara kerja model
-
-- **LSTM** (`utils/lstm_forecast.py`): memakai 60 hari harga penutupan terakhir, dua lapis LSTM (64 dan 32),
-  dan dilatih khusus untuk saham yang dibuka. Dilatih di proses terpisah supaya memorinya langsung bebas.
-  Hasilnya bisa sedikit berbeda setiap kali dilatih ulang.
-- **Arah tren** (`utils/trend_classifier.py`): Random Forest. "Naik" berarti lebih dari +2% dan "Turun" di
-  bawah -2% dalam 5 hari bursa.
-- **Rekomendasi** (`utils/recommendation.py`): rumus terbuka dengan skor -75 sampai +75. LSTM hanya dihitung
-  kalau lebih akurat dari tebakan "harga besok = harga hari ini".
-
-## Batasan
-
-- Data dari Yahoo Finance bisa terlambat, tidak lengkap, atau sementara tidak tersedia.
-- Model hanya melihat harga, tidak tahu berita atau laporan keuangan.
-- Rekomendasi belum pernah diuji terhadap hasil investasi sebenarnya.
-
-## Untuk pengembang
+## Tests
 
 ```bash
-python -m unittest discover tests    # sekitar 1 menit, tanpa internet
+python -m unittest discover tests    # about 1 minute, no internet needed
 ```
-
-- `app.py`: halaman saham. `pages/`: halaman Saham Saya dan Bitcoin. `cek_harga.py`: pengecek email. `utils/`: perhitungan, tampilan,
-  login (`akun.py`), dan database (`database.py`).
-- Versi paket diatur di `requirements.in`. `requirements.txt` dibuat darinya dengan
-  `uv pip compile requirements.in --universal --python-version 3.12 -o requirements.txt`.
